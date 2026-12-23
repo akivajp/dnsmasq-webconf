@@ -4,7 +4,8 @@
 
 | Version | Supported |
 |---|---|
-| 0.2.x | Yes |
+| Latest release | Yes |
+| Older releases | No — please upgrade |
 | 0.1.x | No — see the security notes in [CHANGELOG.md](CHANGELOG.md) |
 
 ## Reporting a vulnerability
@@ -21,7 +22,8 @@ the LAN, so it should be treated as a privileged administrative interface.
 
 Design assumptions:
 
-- The operator is trusted. `--reload-command` is executed through a shell by design.
+- The operator is trusted. `--reload-command` and `--test-command` are executed through a
+  shell by design.
 - The config file, the leases file and the `hosts` file are **not** fully trusted.
   Lease hostnames in particular are supplied by DHCP clients, so all values read from
   these files are escaped before being rendered.

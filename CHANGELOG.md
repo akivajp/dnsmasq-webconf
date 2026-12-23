@@ -5,8 +5,54 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Input checks**: malformed IP and MAC addresses, host names and lease times, and IP
+  addresses used by more than one entry, are marked while you edit. dnsmasq does not
+  start with such values; saving them anyway asks for confirmation.
+- The lease table shows which devices are already *Reserved* or *Ignored*.
+- The page says so when the config, leases or hosts file was not found, instead of just
+  leaving out its table.
+- A warning at startup if `--test-command` lacks `{path}` and so checks nothing.
+
+### Fixed
+
+- **The documented reload command did not apply changes.** dnsmasq does not re-read its
+  config file on `systemctl reload` (SIGHUP). The README and `--help` now use
+  `systemctl restart dnsmasq`. **If you copied the old example, please update it.**
+- **The *Add Static* and *Ignore* buttons could pick the wrong device** after the lease
+  table had been sorted.
+- Adding an entry to a file without a final newline joined it to the last line,
+  corrupting both.
+- Editing an entry whose host name starts with a digit (`3dprinter`) dropped the name if
+  a lease time was set too. Names with a domain part (`nas.lan`) are now shown as the host
+  name rather than as an extra field, and a second name or lease time is kept.
+- Saving converted CRLF line endings to LF in the whole file, and replaced a symlinked
+  config file by a regular one.
+- Saving failed with the systemd unit from the README (`ProtectSystem=full`).
+- *Hide disabled entries* also emptied the lease and system hosts tables.
+- Read-only mode still showed inputs and *Delete* buttons in the tables.
+- Moving to another input with Tab or a click lost the focus, or the click.
+- A failed `--reload-command` was not reported after saving from the tables.
+- After a partly failed save, saving again appended the same new entries once more.
+- Clearing *MAC Addresses* or *Extra Fields* wrote an empty field (`, ,`), and *Add Static*
+  wrote `*` as the name of a device that has none, which dnsmasq rejects.
+- Deleting an entry that was never saved wrote it to the file as a comment.
+- Saves over 100 KB were refused. The browser now sends only the changed entries.
+- Simultaneous saves could overwrite each other with the multi-threaded server.
+- Values containing a line break, which could add other directives, are refused.
+- Errors while writing (such as missing permissions) are shown as a message.
+- The lease table's *Issued* column is in fact the expiry time and is now called
+  *Expires*; leases that never expire say `never` instead of 1970-01-01.
+- `scripts/update-screenshot.py` and the browser tests no longer hang on machines without
+  a desktop keyring.
+
 ### Changed
 
+- Refreshed the look: compact tables, clearer labels, and the page title now matches the
+  project name (*Dnsmasq WebConf*). All buttons and column headers work from the keyboard.
+- `/api/` errors are returned as JSON (`{"error": "..."}`) instead of an HTML page.
+- CI tests Python 3.14 as the newest version instead of 3.13.
 - The README screenshot shows the current UI, and a second one shows the text editor.
   `scripts/update-screenshot.py` regenerates both from demo data with headless Chrome,
   and the *Update screenshots* workflow runs it for each release tag and opens a pull

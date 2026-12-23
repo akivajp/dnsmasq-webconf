@@ -3,12 +3,12 @@
 [![CI](https://github.com/akivajp/dnsmasq-webconf/actions/workflows/ci.yml/badge.svg)](https://github.com/akivajp/dnsmasq-webconf/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/dnsmasq-webconf)](https://pypi.org/project/dnsmasq-webconf/)
 [![Python](https://img.shields.io/pypi/pyversions/dnsmasq-webconf)](https://pypi.org/project/dnsmasq-webconf/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/akivajp/dnsmasq-webconf/blob/master/LICENSE)
 
 A small web UI for managing **static DHCP reservations** in dnsmasq — without taking
 ownership of your config file.
 
-[日本語版 README はこちら](README.ja.md)
+[日本語](https://github.com/akivajp/dnsmasq-webconf/blob/master/README.ja.md)
 
 ![Screenshot](https://raw.githubusercontent.com/akivajp/dnsmasq-webconf/master/docs/screenshot.png)
 
@@ -45,8 +45,10 @@ not try to compete with it. See [Alternatives](#alternatives) below.
   by hand, comments and layout included. If the file changed on disk since you opened
   it, saving warns you and lets you overwrite anyway or reload.
 - **Read-only views** of the DHCP lease table and the system `hosts` file.
-- **Optional reload hook** — run `systemctl reload dnsmasq` (or anything else) after a
+- **Optional reload hook** — run `systemctl restart dnsmasq` (or anything else) after a
   successful save.
+- **Input checks** — malformed IP and MAC addresses, host names and lease times, and IP
+  addresses used twice, are marked while you edit.
 - **Pre-save validation** — run `dnsmasq --test` against the staged result before it
   touches your config; a rejected save changes nothing.
 - **Live lease table** — the lease view refreshes periodically, so a newly connected
@@ -105,6 +107,12 @@ Arguments after the image name replace the default `8080 --host 0.0.0.0`, so app
 `8080 --host 0.0.0.0 --hosts ''` to hide that table, or mount the host's file with
 `-v /etc/hosts:/host/hosts:ro` and pass `--hosts /host/hosts` instead.
 
+The config file must be writable by the user given with `--user` (here, your own), or
+saving fails with `Permission denied`.
+
+The image contains neither dnsmasq nor `systemctl`, so `--test-command` and `--reload`
+cannot reach a dnsmasq running on the host. Restart it on the host after saving.
+
 ### From source
 
 ```shell
@@ -128,14 +136,18 @@ also set credentials:
 dnsmasq-webconf --host 0.0.0.0 --auth admin:secret \
     --config /etc/dnsmasq.more.conf \
     --test-command 'dnsmasq --test -C "{path}"' \
-    --reload "systemctl reload dnsmasq"
+    --reload "systemctl restart dnsmasq"
 ```
+
+> **Use `restart`, not `reload`.** dnsmasq reads `dhcp-host=` lines from its config file
+> only when it starts. `systemctl reload dnsmasq` sends SIGHUP, which does not re-read
+> the config file, so your changes would not take effect.
 
 `--test-command` validates the staged config with dnsmasq itself before it is put in
 place: `{path}` is replaced with the file being validated (quote it as shown), and a
 non-zero exit status rejects the save, leaving your existing config untouched. It is
-strongly recommended whenever `--reload-command` is used, so a typo in a MAC address
-cannot reach a running dnsmasq.
+strongly recommended whenever `--reload` is used: dnsmasq does not start if its config has an
+error, such as the same IP address reserved twice.
 
 The lease table auto-refreshes every 30 seconds by default; set
 `--refresh-interval 0` to disable.
@@ -158,7 +170,7 @@ optional `server` extra for a threaded server so long-running reload commands do
 stall the UI:
 
 ```shell
-pipx install dnsmasq-webconf[server]
+pipx install 'dnsmasq-webconf[server]'
 ```
 
 Run `dnsmasq-webconf --help` for the full option list.
@@ -166,7 +178,7 @@ Run `dnsmasq-webconf --help` for the full option list.
 ### Recommended dnsmasq setup
 
 Point the tool at a dedicated include file rather than your main `dnsmasq.conf`, so
-that a mistake can never take down DNS resolution:
+that it never touches the rest of your settings:
 
 ```conf
 # /etc/dnsmasq.conf
@@ -178,7 +190,14 @@ sudo touch /etc/dnsmasq.more.conf
 dnsmasq-webconf --config /etc/dnsmasq.more.conf
 ```
 
+An error in the include file still keeps dnsmasq from starting, and with it DNS. Set
+`--test-command` to catch such errors before they are saved.
+
 ### Running as a service
+
+Install it where the service can find it, for example with
+`sudo pipx install --global dnsmasq-webconf` (pipx 1.5 or later), which puts the command
+in `/usr/local/bin`.
 
 ```ini
 # /etc/systemd/system/dnsmasq-webconf.service
@@ -193,8 +212,10 @@ Environment=DNSMASQ_WEBCONF_AUTH=admin:secret
 ExecStart=/usr/local/bin/dnsmasq-webconf 8080 \
     --host 0.0.0.0 \
     --config /etc/dnsmasq.more.conf \
-    --reload "systemctl reload dnsmasq"
-# Optional hardening: make everything outside the config file read-only
+    --test-command 'dnsmasq --test -C "{path}"' \
+    --reload "systemctl restart dnsmasq"
+# Optional hardening: make /usr, /boot and /etc read-only, except the config file.
+# The .bak backup cannot be written next to it then; a warning is logged instead.
 NoNewPrivileges=true
 ProtectSystem=full
 ReadWritePaths=/etc/dnsmasq.more.conf
@@ -202,6 +223,19 @@ Restart=on-failure
 
 [Install]
 WantedBy=multi-user.target
+```
+
+### Behind a reverse proxy
+
+Pass the original `Host` header on. Saves are refused if it does not match the address
+shown in the browser. The tool must be served at the root of a host name, not under a
+sub-path.
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_set_header Host $http_host;
+}
 ```
 
 ## Security
@@ -219,8 +253,8 @@ your LAN. Please treat access to it accordingly.
   `ssh -L 8080:127.0.0.1:8080 your-server`.
 - **Writes are CSRF-protected** by an `Origin` check, because browsers attach Basic
   auth credentials automatically.
-- **`--reload-command` runs through a shell.** It is only ever the string you supply on
-  the command line, but do not build it from untrusted input.
+- **`--reload-command` and `--test-command` run through a shell.** They are only ever the
+  strings you supply on the command line, but do not build them from untrusted input.
 - Use `--read-only` if you only want the dashboard views.
 
 ### Reporting a vulnerability
@@ -231,7 +265,7 @@ rather than a public issue.
 > **Upgrading from v0.1.x?** The default listen address changed from `0.0.0.0` to
 > `127.0.0.1`, and v0.1.x had **no authentication at all** on its save endpoint. If you
 > ran it on a LAN, assume the config was writable by anyone who could reach the port.
-> See [CHANGELOG.md](CHANGELOG.md).
+> See [CHANGELOG.md](https://github.com/akivajp/dnsmasq-webconf/blob/master/CHANGELOG.md).
 
 ## How saving works
 
@@ -252,9 +286,8 @@ always recover them by hand.
 The text editor (*Edit as Text*) saves the whole file instead. It remembers a SHA-256
 hash of the file as it was when you opened it; if the file has changed since, nothing is
 written until you choose *Overwrite Anyway*. Its saves go through the same
-`--test-command`, `.bak` and `--reload-command` steps. The browser's text box turns
-Windows (CRLF) line endings into LF, so a file saved from the editor ends up with LF
-line endings.
+`--test-command`, `.bak` and `--reload-command` steps. A file that uses Windows (CRLF)
+line endings throughout keeps them; if it mixes CRLF and LF, it is saved with LF.
 
 ## Scope and limitations
 
@@ -303,8 +336,8 @@ change" guarantee intact, and add a test for it.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](https://github.com/akivajp/dnsmasq-webconf/blob/master/LICENSE).
 
 Bundled third-party assets (jQuery, Bootstrap) are MIT licensed; see
-[`dnsmasq_webconf/static/vendor/MANIFEST.txt`](dnsmasq_webconf/static/vendor/MANIFEST.txt)
+[`dnsmasq_webconf/static/vendor/MANIFEST.txt`](https://github.com/akivajp/dnsmasq-webconf/blob/master/dnsmasq_webconf/static/vendor/MANIFEST.txt)
 for their versions, origins and checksums.
