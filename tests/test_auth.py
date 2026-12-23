@@ -6,7 +6,12 @@ from __future__ import annotations
 
 import pytest
 
-from dnsmasq_webconf.auth import Credentials, is_same_origin
+from dnsmasq_webconf.auth import (
+    Credentials,
+    is_allowed_host,
+    is_same_origin,
+    parse_host_name,
+)
 
 
 class TestCredentials:
@@ -63,3 +68,31 @@ class TestSameOrigin:
     def test_scheme_difference_alone_does_not_matter(self) -> None:
         """Since netloc is compared, an http/https difference alone is not rejected."""
         assert is_same_origin('https://host:8080', 'host:8080') is True
+
+
+class TestAllowedHost:
+    """Check the ``Host`` header check against DNS rebinding."""
+
+    @pytest.mark.parametrize('host', [
+        None, '', 'localhost', 'localhost:8080', 'LOCALHOST:8080', 'localhost.',
+        '127.0.0.1:8080', '192.168.1.1', '[::1]:8080', '[fe80::1]',
+        'dnsmasq.example.com', 'DNSMASQ.example.com:443',
+    ])
+    def test_accepted(self, host) -> None:
+        assert is_allowed_host(host, ['dnsmasq.example.com']) is True
+
+    @pytest.mark.parametrize('host', [
+        'evil.test', 'evil.test:8080', 'localhost.evil.test', '127.0.0.1.evil.test',
+        'dnsmasq.example.com.evil.test', 'x.dnsmasq.example.com',
+        'evil.test/@localhost', 'localhost@evil.test', '[::1', ':8080', ' localhost',
+    ])
+    def test_refused(self, host) -> None:
+        assert is_allowed_host(host, ['dnsmasq.example.com']) is False
+
+    def test_parse_strips_the_port(self) -> None:
+        assert parse_host_name('Router.LAN:8080') == 'router.lan'
+
+    @pytest.mark.parametrize('value', ['https://example.com', 'example.com/x', ''])
+    def test_parse_rejects_other_forms(self, value: str) -> None:
+        with pytest.raises(ValueError):
+            parse_host_name(value)

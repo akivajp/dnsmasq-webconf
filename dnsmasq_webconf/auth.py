@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Access control (BASIC authentication and CSRF protection).
+"""Access control (BASIC authentication, CSRF and DNS rebinding protection).
 
 Browsers send BASIC auth credentials automatically, so authentication alone
 cannot prevent cross-site writes. Write endpoints therefore also verify
 same-origin via the ``Origin`` header.
+
+Without authentication, a website could also point its own domain name at this
+server (DNS rebinding), which makes its pages same-origin. Checking the name in
+the ``Host`` header prevents that.
 """
 
 from __future__ import annotations
 
 import functools
 import hmac
-from typing import Any, Callable
+import ipaddress
+from typing import Any, Callable, Iterable
 from urllib.parse import urlsplit
 
 
@@ -91,6 +96,57 @@ def is_same_origin(origin: str | None, host: str | None) -> bool:
         return False
     # Extract "example.com:8080" from "https://example.com:8080" and compare
     return urlsplit(origin).netloc == host
+
+
+def parse_host_name(host: str) -> str:
+    """Extract the host name from a ``Host`` header value or an option value.
+
+    Args:
+        host: Host name or IP address, optionally with a port
+            (``example.com:8080``, ``[::1]:8080``).
+
+    Returns:
+        The name in lower case, without the port and a trailing dot.
+
+    Raises:
+        ValueError: If it is not of that form (e.g. a URL).
+    """
+    # Anything that would end the host part of a URL makes the value ambiguous
+    if any(char in host for char in '/?#@\\') or host != host.strip():
+        raise ValueError(f'not a host name: {host!r}')
+    name = (urlsplit(f'//{host}').hostname or '').rstrip('.')
+    if not name:
+        raise ValueError(f'not a host name: {host!r}')
+    return name
+
+
+def is_allowed_host(host: str | None, allowed_names: Iterable[str]) -> bool:
+    """Determine whether the ``Host`` header rules out DNS rebinding.
+
+    The attack needs a domain name the attacker controls, so IP addresses and
+    ``localhost`` are safe. Any other name has to be allowed explicitly.
+
+    Args:
+        host: Value of the ``Host`` header. If ``None`` or empty, the request does
+            not come from a browser and is allowed.
+        allowed_names: Additional names, as returned by :func:`parse_host_name`.
+
+    Returns:
+        ``True`` if the request can be served.
+    """
+    if not host:
+        return True
+    try:
+        name = parse_host_name(host)
+    except ValueError:
+        return False
+    if name == 'localhost' or name in allowed_names:
+        return True
+    try:
+        ipaddress.ip_address(name)
+    except ValueError:
+        return False
+    return True
 
 
 def make_auth_plugin(

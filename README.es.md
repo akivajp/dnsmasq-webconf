@@ -242,6 +242,9 @@ location / {
 }
 ```
 
+Si la autenticación la hace el proxy y la herramienta funciona sin `--auth`, indica también el
+nombre con el que se publica, por ejemplo `--allowed-host dnsmasq.example.com`.
+
 ## Seguridad
 
 Esta herramienta modifica la configuración del servidor DHCP de tu red. Quien pueda usarla
@@ -257,6 +260,10 @@ todos los dispositivos de tu red local. Controla el acceso en consecuencia.
   `ssh -L 8080:127.0.0.1:8080 your-server`.
 - **El guardado está protegido contra CSRF.** El navegador envía las credenciales Basic
   automáticamente, así que también se comprueba la cabecera `Origin`.
+- **Sin autenticación se rechazan los nombres de host desconocidos.** De lo contrario, un sitio web
+  que visites podría acceder a la herramienta haciendo que su propio dominio apunte a tu equipo
+  (DNS rebinding). Las direcciones IP, `localhost` y el nombre indicado en `--host` funcionan
+  siempre; añade otros con `--allowed-host NAME`, que se puede repetir.
 - **`--reload-command` y `--test-command` se ejecutan en una shell.** Solo se ejecuta el texto
   que indicas en la línea de comandos, pero no lo construyas a partir de datos que no sean de
   confianza.

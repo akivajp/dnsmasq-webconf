@@ -238,6 +238,9 @@ location / {
 }
 ```
 
+If the proxy handles authentication and the tool runs without `--auth`, also give the
+name it is served under, e.g. `--allowed-host dnsmasq.example.com`.
+
 ## Security
 
 This tool edits the configuration of your network's DHCP server. Anyone who can write
@@ -253,6 +256,10 @@ your LAN. Please treat access to it accordingly.
   `ssh -L 8080:127.0.0.1:8080 your-server`.
 - **Writes are CSRF-protected** by an `Origin` check, because browsers attach Basic
   auth credentials automatically.
+- **Unknown host names are refused when there is no authentication.** Otherwise a website
+  you visit could reach the tool by pointing its own domain name at your machine (DNS
+  rebinding). IP addresses, `localhost` and a name given with `--host` always work; add
+  others with `--allowed-host NAME`, which can be repeated.
 - **`--reload-command` and `--test-command` run through a shell.** They are only ever the
   strings you supply on the command line, but do not build them from untrusted input.
 - Use `--read-only` if you only want the dashboard views.

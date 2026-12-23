@@ -13,6 +13,7 @@ from dnsmasq_webconf.app import (
     TEST_PATH_PLACEHOLDER,
     Settings,
     create_app,
+    main,
     resolve_auth,
     run_command,
 )
@@ -284,3 +285,66 @@ class TestSaveRobustness:
         files['config'].unlink()
         text = make_app(files).get('/').text
         assert 'The config file' in text and 'was not found' in text
+
+
+class TestDnsRebinding:
+    """A website that points its own name at the server must not get through."""
+
+    # What the browser sends after rebinding: Origin and Host agree
+    EVIL = {'Host': 'evil.test:8080', 'Origin': 'http://evil.test:8080'}
+
+    @pytest.mark.parametrize('path', ['/', '/edit', '/api/leases', '/static/main.js'])
+    @pytest.mark.parametrize('read_only', [False, True])
+    def test_reading_is_refused(self, files, path: str, read_only: bool) -> None:
+        """No page or API can be read, also in read-only mode."""
+        app = make_app(files, read_only=read_only)
+        res = app.get(path, headers=self.EVIL, status=403)
+        assert '--allowed-host' in res.text
+
+    def test_saving_is_refused(self, files) -> None:
+        """The config file stays as it is."""
+        res = make_app(files).post_json(
+            '/api/save', {'hosts': [NEW_HOST]}, headers=self.EVIL, status=403)
+        assert '--allowed-host' in res.json['error']
+        assert files['config'].read_text(encoding='utf-8') == CONFIG_BODY
+
+    def test_allowed_name(self, files) -> None:
+        """A name given with --allowed-host works, port or not."""
+        app = make_app(files, allowed_hosts=['dns.example.com'])
+        app.get('/', headers={'Host': 'dns.example.com:8080'})
+        app.get('/', headers={'Host': '192.168.1.1:8080'})
+        app.get('/', headers=self.EVIL, status=403)
+
+    def test_with_authentication(self, files) -> None:
+        """With auth any name is accepted, unless names are given explicitly."""
+        auth = {'credentials': Credentials('admin', 'secret')}
+        app = make_app(files, **auth)
+        app.authorization = ('Basic', ('admin', 'secret'))
+        app.get('/', headers={'Host': 'router.lan'})
+        app = make_app(files, allowed_hosts=['dns.example.com'], **auth)
+        app.authorization = ('Basic', ('admin', 'secret'))
+        app.get('/', headers={'Host': 'router.lan'}, status=403)
+
+    @pytest.mark.parametrize('argv, expected', [
+        (['--allowed-host', 'A.example.com:443', '--allowed-host', 'b'],
+         ['a.example.com', 'b']),
+        (['--host', 'router.lan', '--allow-no-auth'], ['router.lan']),
+        # With auth, the listen address must not turn the check on by itself
+        (['--host', 'router.lan', '--auth', 'a:b'], []),
+        # IP addresses are always accepted, so they need no entry
+        (['--host', '::1'], []),
+    ])
+    def test_command_line(self, monkeypatch, argv: list, expected: list) -> None:
+        """The options end up in the settings."""
+        seen = []
+        monkeypatch.delenv('DNSMASQ_WEBCONF_AUTH', raising=False)
+        monkeypatch.setattr('dnsmasq_webconf.app.bottle.run', lambda **kwargs: None)
+        monkeypatch.setattr(
+            'dnsmasq_webconf.app.create_app', lambda settings: seen.append(settings))
+        assert main(argv) == 0
+        assert seen[0].allowed_hosts == expected
+
+    def test_url_as_allowed_host_is_an_error(self) -> None:
+        """A URL is refused at startup instead of never matching."""
+        with pytest.raises(SystemExit):
+            main(['--allowed-host', 'https://dns.example.com'])

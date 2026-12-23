@@ -5,6 +5,18 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- **Protection against DNS rebinding.** Without authentication, a website opened in a
+  browser on the same machine or network could point its own domain name at the tool,
+  then read the config and change reservations. Requests for unknown host names are now
+  refused if no authentication is set up, in read-only mode as well. Setups with `--auth`
+  were not affected.
+
+  **This may need a change on your side**: if you use the tool without `--auth` under a
+  host name, such as that of a reverse proxy, add `--allowed-host NAME`. IP addresses,
+  `localhost` and a name given with `--host` keep working.
+
 ## [0.5.0] - 2026-12-23
 
 ### Added

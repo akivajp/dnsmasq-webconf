@@ -22,7 +22,13 @@ from typing import Any
 import bottle
 
 from . import __version__
-from .auth import Credentials, make_auth_plugin, require_same_origin
+from .auth import (
+    Credentials,
+    is_allowed_host,
+    make_auth_plugin,
+    parse_host_name,
+    require_same_origin,
+)
 from .config import (
     apply_changes,
     file_digest,
@@ -73,6 +79,7 @@ class Settings:
         read_only: bool = False,
         backup: bool = True,
         refresh_interval: int = 30,
+        allowed_hosts: list[str] | None = None,
     ) -> None:
         """Initialize the settings.
 
@@ -88,6 +95,9 @@ class Settings:
             backup: Whether to keep a ``.bak`` file when saving.
             refresh_interval: Auto-refresh interval of the lease list
                 (seconds). 0 disables it.
+            allowed_hosts: Host names the server may be reached under, besides
+                ``localhost`` and IP addresses. Checked if there is no auth
+                (against DNS rebinding) or if any name is given.
         """
         self.hosts_file = hosts_file
         self.leases_file = leases_file
@@ -98,6 +108,7 @@ class Settings:
         self.read_only = read_only
         self.backup = backup
         self.refresh_interval = refresh_interval
+        self.allowed_hosts = [parse_host_name(name) for name in allowed_hosts or []]
 
 
 def to_embedded_json(obj: Any) -> str:
@@ -196,6 +207,22 @@ def create_app(settings: Settings) -> bottle.Bottle:
 
     for code in (400, 403, 413, 500):
         app.error(code)(api_error)
+
+    @app.hook('before_request')
+    def check_host() -> None:
+        """Refuse unknown host names, as used in a DNS rebinding attack."""
+        # Browsers do not send the credentials to another domain name, so
+        # authentication already prevents the attack
+        if settings.credentials is not None and not settings.allowed_hosts:
+            return
+        host = bottle.request.get_header('Host')
+        if not is_allowed_host(host, settings.allowed_hosts):
+            logger.warning('Refused a request for the unknown host name %r', host)
+            raise bottle.HTTPError(403, (
+                'This host name is not allowed. If you trust it, start '
+                'dnsmasq-webconf with --allowed-host NAME (without the port), '
+                'or set up authentication with --auth.'
+            ))
 
     def read_json_body() -> Any:
         """Parse the JSON request body (``None`` if it is not JSON)."""
@@ -473,6 +500,25 @@ def resolve_auth(spec: str | None) -> Credentials | None:
     return Credentials(spec, password)
 
 
+def host_name_argument(value: str) -> str:
+    """Parse the value of ``--allowed-host`` for argparse."""
+    try:
+        return parse_host_name(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f'{value!r} is not a host name (expected e.g. dnsmasq.example.com)'
+        )
+
+
+def is_ip_address(host: str) -> bool:
+    """Determine whether the listen address is an IP address, not a name."""
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
 def is_loopback(host: str) -> bool:
     """Determine whether the listen address is loopback only.
 
@@ -568,6 +614,16 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        '--allowed-host', action='append', default=[], metavar='NAME',
+        type=host_name_argument, dest='allowed_hosts',
+        help=(
+            'host name under which the server may be opened without '
+            'authentication, besides localhost and IP addresses (e.g. the name '
+            'of a reverse proxy). Can be repeated. With --auth, any name is '
+            'accepted unless this is given'
+        ),
+    )
+    parser.add_argument(
         '--read-only', action='store_true',
         help='start in view-only mode with the save API disabled',
     )
@@ -630,6 +686,12 @@ def main(argv: list[str] | None = None) -> int:
             args.host,
         )
 
+    allowed_hosts: list[str] = args.allowed_hosts
+    if credentials is None and args.host and not is_ip_address(args.host):
+        # A name given to listen on is one the server is meant to be opened under.
+        # With auth it must not be added, since that would turn the check on
+        allowed_hosts = [*allowed_hosts, args.host]
+
     if args.test_command and TEST_PATH_PLACEHOLDER not in args.test_command:
         logger.warning(
             '--test-command does not contain %s, so it does not check the file '
@@ -646,6 +708,7 @@ def main(argv: list[str] | None = None) -> int:
         read_only=args.read_only,
         backup=not args.no_backup,
         refresh_interval=args.refresh_interval,
+        allowed_hosts=allowed_hosts,
     )
 
     # Show which files can actually be read at startup (to catch misconfiguration early)
@@ -659,6 +722,8 @@ def main(argv: list[str] | None = None) -> int:
             state = 'OK' if os.path.isfile(path) else 'not found'
         logger.info('%-7s %s (%s)', label, path, state)
     logger.info('Authentication: %s', 'enabled' if credentials else 'disabled')
+    if args.allowed_hosts:
+        logger.info('Allowed host names: %s', ', '.join(args.allowed_hosts))
     if args.read_only:
         logger.info('Starting in read-only mode')
 

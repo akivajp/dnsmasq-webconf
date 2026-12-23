@@ -27,6 +27,10 @@ Design assumptions:
 - The config file, the leases file and the `hosts` file are **not** fully trusted.
   Lease hostnames in particular are supplied by DHCP clients, so all values read from
   these files are escaped before being rendered.
+- Without authentication, requests are only served for IP addresses, `localhost`, the
+  name given with `--host` and names given with `--allowed-host`, to prevent DNS
+  rebinding. With authentication the browser does not send the credentials to another
+  domain name, so any name is accepted unless `--allowed-host` is given.
 - HTTP Basic auth provides no confidentiality. Deploy behind TLS or a VPN when the
   network is not trusted.
 - There is a single set of credentials and no per-user roles or audit log.
