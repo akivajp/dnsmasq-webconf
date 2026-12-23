@@ -5,6 +5,8 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-23
+
 ### Security
 
 - **Protection against DNS rebinding.** Without authentication, a website opened in a
