@@ -23,6 +23,7 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: System :: Networking",
     "Topic :: System :: Systems Administration",
 ]
@@ -46,6 +47,7 @@ server = [
 Homepage = "https://github.com/akivajp/dnsmasq-webconf"
 Repository = "https://github.com/akivajp/dnsmasq-webconf"
 Issues = "https://github.com/akivajp/dnsmasq-webconf/issues"
+Changelog = "https://github.com/akivajp/dnsmasq-webconf/blob/master/CHANGELOG.md"
 
 [project.scripts]
 dnsmasq-webconf = "dnsmasq_webconf.app:main"

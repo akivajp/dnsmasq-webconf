@@ -60,10 +60,13 @@ HOSTS_BODY = """\
 # content into the DOM, for --dump-dom to read back. The frame is kept short
 # so that scrollHeight is the content height, not the frame height. It also
 # reports its own viewport height (see PROBE_WINDOW_HEIGHT).
+# With a height given, the frame has that height, for the capture itself: the
+# viewport headless Chrome captures in differs between versions, a frame does not.
 PROBE_PATH = '/__screenshot-probe'
 PROBE_HTML = """\
 <!doctype html>
-<iframe id="page" src="{url}" style="width:{width}px;height:100px;border:0"></iframe>
+<body style="margin:0">
+<iframe id="page" src="{url}" style="display:block;width:{width}px;height:{height}px;border:0"></iframe>
 <script>
   document.body.setAttribute('data-viewport', String(window.innerHeight));
   document.getElementById('page').onload = function () {{
@@ -109,7 +112,7 @@ def find_browser() -> str | None:
 
 
 def with_probe(app: Callable[..., Any], width: int) -> Callable[..., Any]:
-    """Wrap a WSGI app so that ``PROBE_PATH?url=...`` serves the probe page.
+    """Wrap a WSGI app so that ``PROBE_PATH?url=...&height=...`` serves the probe page.
 
     Args:
         app: The application under capture.
@@ -123,11 +126,17 @@ def with_probe(app: Callable[..., Any], width: int) -> Callable[..., Any]:
             return app(environ, start_response)
         query = urllib.parse.parse_qs(environ.get('QUERY_STRING', ''))
         url = html.escape(query.get('url', ['/'])[0])
-        body = PROBE_HTML.format(url=url, width=width).encode('utf-8')
+        height = int(query.get('height', ['100'])[0])
+        body = PROBE_HTML.format(url=url, width=width, height=height).encode('utf-8')
         start_response('200 OK', [('Content-Type', 'text/html; charset=utf-8')])
         return [body]
 
     return wrapped
+
+
+def probe_url(base: str, **query: str | int) -> str:
+    """Build the URL of the probe page (``base`` ends in ``/``)."""
+    return f'{base.rstrip("/")}{PROBE_PATH}?{urllib.parse.urlencode(query)}'
 
 
 def measure(browser: str, base: str, path: str) -> tuple[int, int]:
@@ -142,13 +151,14 @@ def measure(browser: str, base: str, path: str) -> tuple[int, int]:
         The content height of ``path``, and how much shorter the viewport is
         than the window, both in pixels.
     """
-    probe = f'{base.rstrip("/")}{PROBE_PATH}?{urllib.parse.urlencode({"url": path})}'
     dom = subprocess.run(
         [
             browser, '--headless', '--disable-gpu', '--no-sandbox',
+            # Do not wait for a desktop keyring; without a session it never answers
+            '--password-store=basic',
             '--virtual-time-budget=5000',
             f'--window-size=800,{PROBE_WINDOW_HEIGHT}',
-            '--dump-dom', probe,
+            '--dump-dom', probe_url(base, url=path),
         ],
         capture_output=True, text=True, timeout=60, check=True,
     ).stdout
@@ -226,6 +236,8 @@ def capture(browser: str, url: str, output: Path, width: int, height: int,
     subprocess.run(
         [
             browser, '--headless', '--disable-gpu', '--no-sandbox',
+            # Do not wait for a desktop keyring; without a session it never answers
+            '--password-store=basic',
             '--hide-scrollbars', '--force-device-scale-factor=1',
             # Give main.js time to fill the tables before the capture
             '--virtual-time-budget=5000',
@@ -292,10 +304,11 @@ def main(argv: list[str] | None = None) -> int:
             page_height, chrome_height = measure(browser, base, '/')
             height = args.height or page_height
             shots = [
-                (base, output_dir / 'screenshot.png', height),
-                (base + 'edit', output_dir / 'screenshot-editor.png', args.editor_height),
+                ('/', output_dir / 'screenshot.png', height),
+                ('/edit', output_dir / 'screenshot-editor.png', args.editor_height),
             ]
-            for url, output, shot_height in shots:
+            for path, output, shot_height in shots:
+                url = probe_url(base, url=path, height=shot_height)
                 capture(browser, url, output, args.width, shot_height, chrome_height)
                 print(f'wrote {output}')
         finally:

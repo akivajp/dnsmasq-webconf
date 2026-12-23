@@ -1,7 +1,6 @@
 # Runtime image for dnsmasq-webconf
 FROM python:3.12-slim
 
-# Resolve dependencies first to take advantage of the layer cache
 WORKDIR /app
 COPY pyproject.toml README.md LICENSE ./
 COPY dnsmasq_webconf ./dnsmasq_webconf

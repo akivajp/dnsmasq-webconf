@@ -129,6 +129,8 @@ class TestBrowserSmoke:
         dom = subprocess.run(
             [
                 browser, '--headless', '--disable-gpu', '--no-sandbox',
+                # Do not wait for a desktop keyring; without a session it never answers
+                '--password-store=basic',
                 '--virtual-time-budget=5000', '--dump-dom', server,
             ],
             capture_output=True, text=True, timeout=60, check=True,
@@ -157,6 +159,8 @@ class TestBrowserSmoke:
         dom = subprocess.run(
             [
                 browser, '--headless', '--disable-gpu', '--no-sandbox',
+                # Do not wait for a desktop keyring; without a session it never answers
+                '--password-store=basic',
                 '--virtual-time-budget=5000', '--dump-dom', server + 'edit',
             ],
             capture_output=True, text=True, timeout=60, check=True,
