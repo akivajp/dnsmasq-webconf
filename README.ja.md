@@ -8,7 +8,7 @@
 dnsmasq の**固定 IP の割り当て (静的 DHCP 予約)** をブラウザから管理する、小さな Web UI です。
 手書きの設定ファイルを、そのまま使い続けられます。
 
-[English](README.md)
+[English](README.md) | [Español](README.es.md)
 
 ![スクリーンショット](https://raw.githubusercontent.com/akivajp/dnsmasq-webconf/master/docs/screenshot.png)
 

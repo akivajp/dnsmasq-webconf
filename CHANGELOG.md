@@ -13,6 +13,8 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 - The lease table shows which devices are already *Reserved* or *Ignored*.
 - The page says so when the config, leases or hosts file was not found, instead of just
   leaving out its table.
+- A Spanish README ([README.es.md](README.es.md); #6, thanks @webbrain-one for the
+  initiative).
 - A warning at startup if `--test-command` lacks `{path}` and so checks nothing.
 
 ### Fixed

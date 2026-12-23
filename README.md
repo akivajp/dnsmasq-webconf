@@ -8,7 +8,7 @@
 A small web UI for managing **static DHCP reservations** in dnsmasq — without taking
 ownership of your config file.
 
-[日本語](https://github.com/akivajp/dnsmasq-webconf/blob/master/README.ja.md)
+[日本語](https://github.com/akivajp/dnsmasq-webconf/blob/master/README.ja.md) | [Español](https://github.com/akivajp/dnsmasq-webconf/blob/master/README.es.md)
 
 ![Screenshot](https://raw.githubusercontent.com/akivajp/dnsmasq-webconf/master/docs/screenshot.png)
 
