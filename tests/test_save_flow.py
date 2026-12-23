@@ -220,3 +220,61 @@ class TestTemplateContext:
     def test_refresh_disabled_when_zero(self, files) -> None:
         res = make_app(files, refresh_interval=0).get('/')
         assert 'var refresh_interval = 0;' in res.text
+
+
+class TestSaveRobustness:
+    """Edge cases of the save endpoints."""
+
+    def test_conflict_only_does_not_touch_the_file(self, files) -> None:
+        """If no entry can be applied, neither the file nor a backup is written."""
+        app = make_app(files)
+        res = app.post_json('/api/save', {'hosts': [
+            {'changed': True, 'line_num': 3, 'line': 'something else', 'name': 'x'}]})
+        assert res.json['status'] == 'PARTIAL'
+        assert not os.path.exists(str(files['config']) + '.bak')
+
+    def test_report_carries_the_new_line(self, files) -> None:
+        """The UI needs the written line to be able to save the entry again."""
+        res = make_app(files).post_json('/api/save', {'hosts': [NEW_HOST]})
+        assert res.json['report'][0]['line'] == (
+            files['config'].read_text(encoding='utf-8').splitlines(keepends=True)[-1])
+
+    def test_large_bodies_are_accepted(self, files) -> None:
+        """Files beyond bottle's 100 KB limit for JSON bodies can be saved."""
+        app = make_app(files)
+        text = '# padding\n' * 20000
+        res = app.post_json('/api/save-text', {'text': text, 'force': True})
+        assert res.json['status'] == 'OK'
+        assert files['config'].read_text(encoding='utf-8') == text
+
+    def test_text_editor_keeps_crlf(self, files) -> None:
+        """Text from the browser has LF only; a CRLF file stays CRLF."""
+        files['config'].write_bytes(b'port=53\r\n')
+        make_app(files).post_json('/api/save-text', {'text': 'port=54\n', 'force': True})
+        assert files['config'].read_bytes() == b'port=54\r\n'
+
+    def test_invalid_bytes_in_the_response(self, files) -> None:
+        """A name holding invalid bytes does not turn a finished save into an error."""
+        host = {**NEW_HOST, 'name': 'x\udcff'}
+        res = make_app(files).post_json('/api/save', {'hosts': [host]})
+        assert res.json['status'] == 'OK'
+        assert b'x\xff' in files['config'].read_bytes()
+
+    def test_unwritable_file_is_reported_as_json(self, files, monkeypatch) -> None:
+        """A failed write tells the reason instead of showing a traceback."""
+        def denied(*args, **kwargs):
+            raise PermissionError(13, 'Permission denied')
+
+        monkeypatch.setattr('dnsmasq_webconf.app.promote_staged', denied)
+        res = make_app(files).post_json('/api/save', {'hosts': [NEW_HOST]}, status=500)
+        assert 'Permission denied' in res.json['error']
+        assert files['config'].read_text(encoding='utf-8') == CONFIG_BODY
+        # No temp file is left behind either
+        assert len(list(files['config'].parent.iterdir())) == 3
+
+    @pytest.mark.parametrize('body', ['{', '[]', '{"hosts": 5}'])
+    def test_malformed_bodies(self, files, body: str) -> None:
+        """Malformed requests get a 400 with a message."""
+        res = make_app(files).post(
+            '/api/save', body, content_type='application/json', status=400)
+        assert res.json['error']

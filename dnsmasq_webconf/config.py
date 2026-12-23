@@ -27,10 +27,18 @@ logger = logging.getLogger(__name__)
 # EBUSY: the target is a bind-mounted file (e.g. a single file passed via -v in Docker)
 # EXDEV: the temp file and the target are on different filesystems
 # EACCES / EPERM: the target file is writable, but its parent directory is not
-_RENAME_FALLBACK_ERRNOS = frozenset({errno.EBUSY, errno.EXDEV, errno.EACCES, errno.EPERM})
+# EROFS: same, when the directory is mounted read-only (e.g. systemd's
+#        ProtectSystem=full with only the config file in ReadWritePaths)
+_RENAME_FALLBACK_ERRNOS = frozenset({
+    errno.EBUSY, errno.EXDEV, errno.EACCES, errno.EPERM, errno.EROFS,
+})
 
-# Strings considered valid host names (same check as the legacy version)
-RE_HOST_NAME = re.compile(r'[a-zA-Z][-_a-zA-Z0-9]*')
+# Strings considered valid host names. dnsmasq also accepts names that start
+# with a digit (3dprinter) and names with a domain part (nas.lan)
+RE_HOST_NAME = re.compile(r'[a-zA-Z0-9][-_a-zA-Z0-9]*(\.[-_a-zA-Z0-9]+)*')
+
+# Lease time as dnsmasq reads it: digits with an optional unit (45, 30m, 12h, 1w)
+RE_LEASE_TIME = re.compile(r'[0-9]+[smhdw]?', re.IGNORECASE)
 
 # Directive handled in the config file
 DHCP_HOST_PREFIX = 'dhcp-host='
@@ -95,8 +103,10 @@ def parse_leases(lines: Iterable[str]) -> list[dict[str, Any]]:
         }
         # Do not let a line with a broken epoch bring down the whole UI
         try:
-            lease['timestamp'] = str(
-                datetime.datetime.fromtimestamp(float(fields[0]))
+            epoch = float(fields[0])
+            # dnsmasq writes 0 for a lease that never expires
+            lease['timestamp'] = (
+                str(datetime.datetime.fromtimestamp(epoch)) if epoch else 'never'
             )
         except (ValueError, OSError, OverflowError):
             lease['timestamp'] = ''
@@ -111,28 +121,35 @@ def _parse_dhcp_host(remain: str) -> dict[str, Any]:
         remain: The value part without ``dhcp-host=`` (trailing comment removed).
 
     Returns:
-        The parsed dict. Fields that could not be identified go into ``extra``.
+        The parsed dict. Fields that could not be identified go into ``extra``,
+        and so does a second address, name or lease time, so that no field is
+        lost when the line is written back.
     """
     host: dict[str, Any] = {}
     mac_list: list[str] = []
     extra_list: list[str] = []
     for field in remain.split(','):
         field = field.strip()
+        if not field:
+            continue
         if len(field.split(':')) == 6:
             # Six colon-separated parts = MAC address
             mac_list.append(field)
-        elif len(field.split('.')) == 4 and field.split('.')[0].isdigit():
-            # Four dot-separated parts starting with a digit = IPv4 address
-            host['addr'] = field
-        elif field == 'infinite':
-            host['lease'] = field
-        elif field == 'ignore':
+            continue
+        if field == 'ignore':
             host['ignore'] = True
-        elif field[:1].isdigit():
-            # Starts with a digit = lease time (e.g. 12h)
-            host['lease'] = field
+            continue
+        if len(field.split('.')) == 4 and field.split('.')[0].isdigit():
+            # Four dot-separated parts starting with a digit = IPv4 address
+            key = 'addr'
+        elif field == 'infinite' or RE_LEASE_TIME.fullmatch(field):
+            key = 'lease'
         elif RE_HOST_NAME.fullmatch(field):
-            host['name'] = field
+            key = 'name'
+        else:
+            key = ''
+        if key and key not in host:
+            host[key] = field
         else:
             extra_list.append(field)
     host['mac'] = mac_list
@@ -191,6 +208,39 @@ def parse_config(lines: Iterable[str]) -> dict[str, Any]:
     }
 
 
+def _non_blank(values: Iterable[str] | None) -> list[str]:
+    """Return the stripped values, leaving out the blank ones."""
+    return [value.strip() for value in values or [] if value.strip()]
+
+
+def _split_eol(line: str) -> tuple[str, str]:
+    """Split a line into its content and its line ending (may be empty)."""
+    for eol in ('\r\n', '\n', '\r'):
+        if line.endswith(eol):
+            return line[:-len(eol)], eol
+    return line, ''
+
+
+def restore_newlines(text: str, lines: Iterable[str]) -> str:
+    """Give ``text`` the CRLF line endings of the file it was edited from.
+
+    A browser's text box turns every CRLF into LF. If all lines of the current
+    file end with CRLF, convert them back.
+
+    Args:
+        text: Text sent by the text editor.
+        lines: Lines of the current file, with their line endings.
+
+    Returns:
+        The text with CRLF line endings, or unchanged if the file does not
+        consistently use them.
+    """
+    endings = {_split_eol(line)[1] for line in lines} - {''}
+    if endings != {'\r\n'}:
+        return text
+    return text.replace('\r\n', '\n').replace('\n', '\r\n')
+
+
 def host_to_line(host: dict[str, Any]) -> str:
     """Convert a host dict into a ``dhcp-host=`` line string.
 
@@ -202,8 +252,9 @@ def host_to_line(host: dict[str, Any]) -> str:
         A single-line string without a newline.
     """
     fields: list[str] = []
-    # dnsmasq requires "id:..." to come before the MAC
-    extra_list = list(host.get('extra') or [])
+    # dnsmasq requires "id:..." to come before the MAC.
+    # Blank entries (a cleared text box) are dropped, not written as ", ,"
+    extra_list = _non_blank(host.get('extra'))
     if extra_list:
         rest: list[str] = []
         for entry in extra_list:
@@ -212,7 +263,7 @@ def host_to_line(host: dict[str, Any]) -> str:
             else:
                 rest.append(entry)
         extra_list = rest
-    mac_list = host.get('mac') or []
+    mac_list = _non_blank(host.get('mac'))
     if mac_list:
         fields.append(','.join(mac_list))
     if host.get('name'):
@@ -251,7 +302,8 @@ def read_lines(path: str | None) -> list[str] | None:
     # surrogateescape preserves bytes that are invalid UTF-8 without loss.
     # Reading with errors='replace' would turn bytes in unchanged lines into
     # U+FFFD as well, since all lines are rewritten on save.
-    with open(path, encoding='utf-8', errors='surrogateescape') as fobj:
+    # newline='' keeps CRLF line endings, which would otherwise become LF.
+    with open(path, encoding='utf-8', errors='surrogateescape', newline='') as fobj:
         return fobj.readlines()
 
 
@@ -291,16 +343,22 @@ def stage_temp(path: str, lines: list[str]) -> str:
     Returns:
         Path of the created temp file.
     """
-    directory = os.path.dirname(os.path.abspath(path)) or '.'
+    # Follow a symlink, so that the file it points to is replaced, not the link
+    path = os.path.realpath(path)
+    directory = os.path.dirname(path)
     try:
         fd, tmp_path = tempfile.mkstemp(dir=directory, prefix='.dnsmasq-webconf-')
-    except PermissionError:
+    except OSError as exc:
+        if exc.errno not in _RENAME_FALLBACK_ERRNOS:
+            raise
         # Some setups allow writing the target file but not its directory
         # (e.g. a single file bind-mounted in Docker and run with --user).
         # In that case create it in the system temp directory; on promotion,
         # promote_staged falls back to overwriting in place.
         fd, tmp_path = tempfile.mkstemp(prefix='.dnsmasq-webconf-')
-    with os.fdopen(fd, 'w', encoding='utf-8', errors='surrogateescape') as fobj:
+    with os.fdopen(
+        fd, 'w', encoding='utf-8', errors='surrogateescape', newline='',
+    ) as fobj:
         fobj.writelines(lines)
         fobj.flush()
         os.fsync(fobj.fileno())
@@ -335,10 +393,14 @@ def promote_staged(path: str, tmp_path: str, backup: bool = True) -> None:
         # Keep one generation of the previous content (copy2 keeps metadata)
         try:
             shutil.copy2(path, path + '.bak')
-        except PermissionError as exc:
+        except OSError as exc:
+            if exc.errno not in _RENAME_FALLBACK_ERRNOS:
+                raise
             # A backup cannot be created when the directory is not writable.
             # Saving itself is still possible, so just warn and continue.
             logger.warning('Could not create backup %s.bak: %s', path, exc)
+    # Follow a symlink, so that the file it points to is replaced, not the link
+    path = os.path.realpath(path)
     try:
         os.replace(tmp_path, path)
     except OSError as exc:
@@ -386,6 +448,32 @@ def write_lines_atomic(path: str, lines: list[str], backup: bool = True) -> None
         raise
 
 
+def _invalid_reason(host: Any) -> str | None:
+    """Check that an entry from the UI can be written as a single line.
+
+    Args:
+        host: Entry sent by the client (any JSON value).
+
+    Returns:
+        Why it cannot be written, or ``None`` if it can.
+    """
+    if not isinstance(host, dict):
+        return 'entry is not an object'
+    values: list[Any] = [host.get(key) or '' for key in ('name', 'addr', 'lease', 'comment')]
+    for key in ('mac', 'extra'):
+        items = host.get(key) or []
+        if not isinstance(items, list):
+            return f'{key} is not a list'
+        values.extend(items)
+    for value in values:
+        if not isinstance(value, str):
+            return 'a field is not a string'
+        # A line break would add another directive to the config file
+        if '\n' in value or '\r' in value:
+            return 'a field contains a line break'
+    return None
+
+
 def apply_changes(
     lines: list[str],
     hosts: Iterable[dict[str, Any]],
@@ -402,26 +490,42 @@ def apply_changes(
         hosts: Sequence of host dicts sent from the UI.
 
     Returns:
-        A tuple ``(updated lines, report)``. The report is a sequence of
-        ``{'status': 'appended'|'updated'|'conflict'|'out_of_range', ...}``.
+        A tuple ``(updated lines, report)``. The report has one item per changed
+        host, in the same order:
+        ``{'status': 'appended'|'updated'|'conflict'|'out_of_range'|'invalid', ...}``.
+        Items that were applied carry the new ``line``.
     """
     lines = list(lines)
+    # Line ending for appended lines: the one the file already uses
+    file_eol = (_split_eol(lines[0])[1] if lines else '') or '\n'
     report: list[dict[str, Any]] = []
     for host in hosts:
-        if not host.get('changed', False):
+        if isinstance(host, dict) and not host.get('changed', False):
+            continue
+        reason = _invalid_reason(host)
+        if reason is not None:
+            report.append({
+                'status': 'invalid',
+                'host': '(invalid entry)',
+                'message': reason,
+            })
             continue
         label = host.get('name') or (host.get('mac') or [''])[0] or '(no name)'
-        new_line = host_to_line(host) + '\n'
+        new_line = host_to_line(host)
         if host.get('appended', False):
-            lines.append(new_line)
+            # Without this, a last line that lacks a newline would run into the new one
+            if lines and not _split_eol(lines[-1])[1]:
+                lines[-1] += file_eol
+            lines.append(new_line + file_eol)
             report.append({
                 'status': 'appended',
                 'host': label,
                 'line_num': len(lines),
+                'line': lines[-1],
             })
             continue
         line_num = host.get('line_num')
-        if line_num is None:
+        if not isinstance(line_num, int):
             report.append({
                 'status': 'invalid',
                 'host': label,
@@ -436,8 +540,10 @@ def apply_changes(
                 'message': 'line number is out of range',
             })
             continue
-        # Compare with the original at load time to detect external modification
-        if lines[line_num - 1] != host.get('line', ''):
+        # Compare with the original at load time to detect external modification.
+        # Line endings are left out: appending may have just added one
+        current, eol = _split_eol(lines[line_num - 1])
+        if current != _split_eol(str(host.get('line', '')))[0]:
             report.append({
                 'status': 'conflict',
                 'host': label,
@@ -445,10 +551,11 @@ def apply_changes(
                 'message': 'file changed on disk since it was loaded; entry skipped',
             })
             continue
-        lines[line_num - 1] = new_line
+        lines[line_num - 1] = new_line + eol
         report.append({
             'status': 'updated',
             'host': label,
             'line_num': line_num,
+            'line': lines[line_num - 1],
         })
     return lines, report

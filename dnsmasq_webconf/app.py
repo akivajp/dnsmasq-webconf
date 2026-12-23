@@ -16,6 +16,7 @@ import logging
 import os
 import subprocess
 import sys
+import threading
 from typing import Any
 
 import bottle
@@ -30,6 +31,7 @@ from .config import (
     parse_leases,
     promote_staged,
     read_lines,
+    restore_newlines,
     stage_temp,
 )
 
@@ -48,6 +50,10 @@ DEFAULT_PORT = 8080
 
 # Upper limit (seconds) so a runaway reload/test command does not hang the UI
 COMMAND_TIMEOUT = 30
+
+# Upper limit (bytes) for the body of a save request. bottle's own limit for
+# JSON is 100 KB, which a large config file exceeds in the text editor
+MAX_BODY_SIZE = 16 * 1024 * 1024
 
 # Placeholder replaced with the file path in the pre-save validation command
 TEST_PATH_PLACEHOLDER = '{path}'
@@ -143,6 +149,9 @@ def run_command(
             shell=True,  # Only runs the string the admin specified at startup
             capture_output=True,
             text=True,
+            # The save already happened when the reload command runs, so its
+            # output must not raise, whatever bytes it contains
+            errors='replace',
             timeout=COMMAND_TIMEOUT,
         )
     except subprocess.TimeoutExpired:
@@ -174,6 +183,32 @@ def create_app(settings: Settings) -> bottle.Bottle:
     """
     app = bottle.Bottle()
     require_auth = make_auth_plugin(settings.credentials)
+    # A save reads, modifies and replaces the file. With a multi-threaded server,
+    # two at once could otherwise drop one of the changes
+    save_lock = threading.Lock()
+
+    def api_error(error: bottle.HTTPError) -> Any:
+        """Return errors of the API as JSON, so the UI can show the message."""
+        if not bottle.request.path.startswith('/api/'):
+            return bottle.Bottle.default_error_handler(app, error)
+        bottle.response.headers['Content-Type'] = 'application/json'
+        return json.dumps({'error': str(error.body)})
+
+    for code in (400, 403, 413, 500):
+        app.error(code)(api_error)
+
+    def read_json_body() -> Any:
+        """Parse the JSON request body (``None`` if it is not JSON)."""
+        content_type = (bottle.request.content_type or '').split(';')[0].strip()
+        if content_type.lower() != 'application/json':
+            return None
+        body = bottle.request.body.read(MAX_BODY_SIZE + 1)
+        if len(body) > MAX_BODY_SIZE:
+            raise bottle.HTTPError(413, 'The request is too large')
+        try:
+            return json.loads(body)
+        except ValueError:
+            raise bottle.HTTPError(400, 'Invalid JSON')
 
     def write_config(lines: list[str]) -> dict[str, Any] | None:
         """Write the lines to the config file, validating them first if configured.
@@ -189,17 +224,24 @@ def create_app(settings: Settings) -> bottle.Bottle:
             (in which case the existing file is untouched).
         """
         assert settings.config_file
-        # If a validation command is set, first write to a temp file and
-        # validate that path. The real file is not touched until it passes,
-        # so no rollback is needed on failure.
-        tmp_path: str | None = stage_temp(settings.config_file, lines)
+        tmp_path: str | None = None
         try:
+            # If a validation command is set, first write to a temp file and
+            # validate that path. The real file is not touched until it passes,
+            # so no rollback is needed on failure.
+            tmp_path = stage_temp(settings.config_file, lines)
             if settings.test_command:
                 validation = run_command(settings.test_command, path=tmp_path)
                 if validation['returncode'] != 0:
                     return validation
             promote_staged(settings.config_file, tmp_path, backup=settings.backup)
             tmp_path = None
+        except OSError as exc:
+            # Typically missing write permission; tell the user instead of a traceback
+            logger.error('Could not write %s: %s', settings.config_file, exc)
+            raise bottle.HTTPError(
+                500, f'Could not write {settings.config_file}: {exc.strerror}',
+            )
         finally:
             # Always clean up a temp file that was not promoted
             if tmp_path and os.path.exists(tmp_path):
@@ -230,6 +272,14 @@ def create_app(settings: Settings) -> bottle.Bottle:
             has_hosts=hosts is not None,
             has_leases=leases is not None,
             has_config=config is not None,
+            # Files that were specified but do not exist, to say why a table is missing
+            missing_files=[
+                (label, path) for label, path, found in (
+                    ('config', settings.config_file, config is not None),
+                    ('leases', settings.leases_file, leases is not None),
+                    ('hosts', settings.hosts_file, hosts is not None),
+                ) if path and not found
+            ],
             # The text editor can also create a missing file, so it only needs a path
             has_text_editor=bool(settings.config_file),
             read_only=settings.read_only,
@@ -308,41 +358,43 @@ def create_app(settings: Settings) -> bottle.Bottle:
         if not settings.config_file:
             raise bottle.HTTPError(400, 'No config file is specified')
 
-        data = bottle.request.json
+        data = read_json_body()
         if not isinstance(data, dict):
             raise bottle.HTTPError(400, 'A JSON request body is required')
+        targets: list[Any] = []
+        for key in ('hosts', 'ignored_hosts'):
+            entries = data.get(key) or []
+            if not isinstance(entries, list):
+                raise bottle.HTTPError(400, f'"{key}" must be a list')
+            targets.extend(entries)
 
-        lines = read_lines(settings.config_file) or []
-        targets = list(data.get('hosts') or []) + list(data.get('ignored_hosts') or [])
-        lines, report = apply_changes(lines, targets)
+        # The responses keep json.dumps' ASCII escaping: values from the file may
+        # hold bytes kept by surrogateescape, which cannot be encoded as UTF-8
+        with save_lock:
+            lines = read_lines(settings.config_file) or []
+            lines, report = apply_changes(lines, targets)
+            applied = sum(r['status'] in ('appended', 'updated') for r in report)
+            # Don't touch the file if nothing changed
+            if applied:
+                validation = write_config(lines)
+                if validation is not None:
+                    # Abort the write if validation fails (existing file is untouched)
+                    return json.dumps({
+                        'status': 'REJECTED',
+                        'applied': 0,
+                        'report': report,
+                        'validation': validation,
+                    })
 
-        # Don't touch the file if nothing changed
-        if report:
-            conflicts = [
-                r for r in report if r['status'] not in ('appended', 'updated')
-            ]
-            applied = len(report) - len(conflicts)
-            result: dict[str, Any] = {'applied': applied, 'report': report}
-
-            validation = write_config(lines)
-            if validation is not None:
-                # Abort the write if validation fails (existing file is untouched)
-                return json.dumps({
-                    'status': 'REJECTED',
-                    'applied': 0,
-                    'report': report,
-                    'validation': validation,
-                }, ensure_ascii=False)
-
-            result['status'] = 'OK' if applied else 'PARTIAL'
-            # Reload dnsmasq only if changes were actually written
-            if settings.reload_command and applied > 0:
-                result['reload'] = run_command(settings.reload_command)
-            return json.dumps(result, ensure_ascii=False)
-
-        return json.dumps({
-            'status': 'OK', 'applied': 0, 'report': [],
-        }, ensure_ascii=False)
+        result: dict[str, Any] = {
+            'status': 'OK' if applied or not report else 'PARTIAL',
+            'applied': applied,
+            'report': report,
+        }
+        # Reload dnsmasq only if changes were actually written
+        if settings.reload_command and applied:
+            result['reload'] = run_command(settings.reload_command)
+        return json.dumps(result)
 
     @app.route('/api/save-text', method='POST')
     @require_auth
@@ -357,42 +409,41 @@ def create_app(settings: Settings) -> bottle.Bottle:
         if not settings.config_file:
             raise bottle.HTTPError(400, 'No config file is specified')
 
-        data = bottle.request.json
+        data = read_json_body()
         if not isinstance(data, dict) or not isinstance(data.get('text'), str):
             raise bottle.HTTPError(400, 'A JSON body with a "text" string is required')
         text: str = data['text']
         base_digest = str(data.get('digest') or '')
         force = data.get('force') is True
 
-        # Optimistic locking: refuse if the file changed since the editor loaded
-        # it, unless the user chose to overwrite anyway
-        current_digest = file_digest(settings.config_file)
-        if current_digest != base_digest and not force:
-            return json.dumps({'status': 'CONFLICT'}, ensure_ascii=False)
+        with save_lock:
+            # Optimistic locking: refuse if the file changed since the editor loaded
+            # it, unless the user chose to overwrite anyway
+            current_digest = file_digest(settings.config_file)
+            if current_digest != base_digest and not force:
+                return json.dumps({'status': 'CONFLICT'})
 
-        lines = text.splitlines(keepends=True)
-        # Don't touch the file (or reload) if the content is the same
-        if lines == (read_lines(settings.config_file) or []) and current_digest:
-            return json.dumps(
-                {'status': 'OK', 'changed': False, 'digest': current_digest},
-                ensure_ascii=False,
-            )
+            current_lines = read_lines(settings.config_file) or []
+            text = restore_newlines(text, current_lines)
+            # Don't touch the file (or reload) if the content is the same
+            if text == ''.join(current_lines) and current_digest:
+                return json.dumps(
+                    {'status': 'OK', 'changed': False, 'digest': current_digest},
+                )
 
-        validation = write_config(lines)
-        if validation is not None:
-            return json.dumps(
-                {'status': 'REJECTED', 'validation': validation}, ensure_ascii=False,
-            )
-        result: dict[str, Any] = {
-            'status': 'OK',
-            'changed': True,
-            # The editor keeps this as its new base, so it can save again
-            # without reloading the page
-            'digest': file_digest(settings.config_file),
-        }
+            validation = write_config([text])
+            if validation is not None:
+                return json.dumps({'status': 'REJECTED', 'validation': validation})
+            result: dict[str, Any] = {
+                'status': 'OK',
+                'changed': True,
+                # The editor keeps this as its new base, so it can save again
+                # without reloading the page
+                'digest': file_digest(settings.config_file),
+            }
         if settings.reload_command:
             result['reload'] = run_command(settings.reload_command)
-        return json.dumps(result, ensure_ascii=False)
+        return json.dumps(result)
 
     return app
 
@@ -457,7 +508,7 @@ def build_parser() -> argparse.ArgumentParser:
             '  dnsmasq-webconf --host 0.0.0.0 --auth admin:secret \\\n'
             '      --config /etc/dnsmasq.more.conf \\\n'
             '      --test-command \'dnsmasq --test -C "{path}"\' \\\n'
-            '      --reload "systemctl reload dnsmasq"\n'
+            '      --reload "systemctl restart dnsmasq"\n'
         ),
     )
     parser.add_argument(
@@ -485,7 +536,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         '--reload-command', '--reload', '-R', type=str, default=None,
-        help='command to run after saving (e.g. "systemctl reload dnsmasq")',
+        help=(
+            'command to run after saving (e.g. "systemctl restart dnsmasq"; '
+            'dnsmasq does not re-read its config file on "reload")'
+        ),
     )
     parser.add_argument(
         '--test-command', '-T', type=str, default=None,
@@ -574,6 +628,12 @@ def main(argv: list[str] | None = None) -> int:
             'Serving on %s without authentication. '
             'Anyone on the network can rewrite the dnsmasq config.',
             args.host,
+        )
+
+    if args.test_command and TEST_PATH_PLACEHOLDER not in args.test_command:
+        logger.warning(
+            '--test-command does not contain %s, so it does not check the file '
+            'about to be saved', TEST_PATH_PLACEHOLDER,
         )
 
     settings = Settings(

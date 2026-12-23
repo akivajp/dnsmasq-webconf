@@ -18,6 +18,7 @@ from dnsmasq_webconf.config import (
     parse_hosts,
     parse_leases,
     read_lines,
+    restore_newlines,
     write_lines_atomic,
 )
 
@@ -338,3 +339,117 @@ class TestFileIO:
         target.write_bytes(raw)
         write_lines_atomic(str(target), ['new\n'], backup=True)
         assert (tmp_path / 'dnsmasq.conf.bak').read_bytes() == raw
+
+
+class TestNoDataLoss:
+    """Saving must not damage lines, fields or files that the user did not change."""
+
+    def test_append_after_missing_final_newline(self) -> None:
+        """A last line without a newline does not run into the appended entry."""
+        host = {'changed': True, 'appended': True, 'mac': ['aa:bb:cc:dd:ee:01']}
+        lines, _ = apply_changes(['port=53'], [host])
+        assert lines == ['port=53\n', 'dhcp-host=aa:bb:cc:dd:ee:01\n']
+
+    def test_append_then_update_line_without_newline(self) -> None:
+        """Completing the last line for an append is not mistaken for a conflict."""
+        line = 'dhcp-host=aa:bb:cc:dd:ee:02, nas'
+        new = {'changed': True, 'appended': True, 'mac': ['aa:bb:cc:dd:ee:01']}
+        old = {'changed': True, 'line_num': 1, 'line': line, 'mac': ['aa:bb:cc:dd:ee:02'],
+               'name': 'nas2'}
+        lines, report = apply_changes([line], [new, old])
+        assert [r['status'] for r in report] == ['appended', 'updated']
+        assert lines == [
+            'dhcp-host=aa:bb:cc:dd:ee:02, nas2\n', 'dhcp-host=aa:bb:cc:dd:ee:01\n',
+        ]
+
+    def test_crlf_is_kept(self, tmp_path) -> None:
+        """Changing one line of a CRLF file leaves every line ending as it was."""
+        target = tmp_path / 'dnsmasq.conf'
+        target.write_bytes(b'port=53\r\ndhcp-host=aa:bb:cc:dd:ee:01, nas\r\n')
+        lines = read_lines(str(target))
+        assert lines is not None
+        host = parse_config(lines)['hosts'][0]
+        host.update(changed=True, name='nas2')
+        lines, _ = apply_changes(lines, [host])
+        write_lines_atomic(str(target), lines)
+        assert target.read_bytes() == (
+            b'port=53\r\ndhcp-host=aa:bb:cc:dd:ee:01, nas2\r\n')
+
+    @pytest.mark.parametrize('current, expected', [
+        (['a\r\n', 'b\r\n'], 'x\r\ny\r\n'),
+        (['a\r\n', 'b'], 'x\r\ny\r\n'),
+        (['a\n', 'b\r\n'], 'x\ny\n'),
+        (['a\n'], 'x\ny\n'),
+        ([], 'x\ny\n'),
+    ])
+    def test_restore_newlines(self, current: list, expected: str) -> None:
+        """CRLF is restored only if the whole file uses it."""
+        assert restore_newlines('x\ny\n', current) == expected
+
+    def test_symlink_is_kept(self, tmp_path) -> None:
+        """Saving through a symlink replaces the file it points to, not the link."""
+        target = tmp_path / 'real.conf'
+        target.write_text('old\n', encoding='utf-8')
+        link = tmp_path / 'dnsmasq.conf'
+        link.symlink_to(target)
+        write_lines_atomic(str(link), ['new\n'])
+        assert link.is_symlink()
+        assert target.read_text(encoding='utf-8') == 'new\n'
+
+    def test_read_only_filesystem_directory(self, tmp_path, monkeypatch) -> None:
+        """Saving works under systemd's ProtectSystem=full (EROFS for the directory)."""
+        target = tmp_path / 'dnsmasq.conf'
+        target.write_text('old\n', encoding='utf-8')
+        other = tmp_path / 'tmp'
+        other.mkdir()
+        real_mkstemp = config_module.tempfile.mkstemp
+
+        def read_only(*args, **kwargs):
+            raise OSError(errno.EROFS, 'Read-only file system')
+
+        def mkstemp(dir=None, prefix=None):
+            return read_only() if dir else real_mkstemp(dir=str(other), prefix=prefix)
+
+        monkeypatch.setattr(config_module.tempfile, 'mkstemp', mkstemp)
+        monkeypatch.setattr(config_module.shutil, 'copy2', read_only)
+        monkeypatch.setattr(config_module.os, 'replace', read_only)
+        write_lines_atomic(str(target), ['new\n'])
+        assert target.read_text(encoding='utf-8') == 'new\n'
+        assert list(other.iterdir()) == []
+
+    @pytest.mark.parametrize('value, expected', [
+        ('aa:bb:cc:dd:ee:01,3dprinter,192.168.1.5,12h',
+         {'name': '3dprinter', 'addr': '192.168.1.5', 'lease': '12h', 'extra': []}),
+        ('aa:bb:cc:dd:ee:01,nas.lan,45', {'name': 'nas.lan', 'lease': '45', 'extra': []}),
+        # Fields beyond the ones the table has a column for are kept as extra fields
+        ('aa:bb:cc:dd:ee:01,a,b,1h,2h', {'name': 'a', 'lease': '1h', 'extra': ['b', '2h']}),
+        ('aa:bb:cc:dd:ee:01,,a', {'name': 'a', 'extra': []}),
+    ])
+    def test_fields_survive_a_round_trip(self, value: str, expected: dict) -> None:
+        """Every field is recognized or kept, so rewriting the line loses nothing."""
+        host = parse_config([f'dhcp-host={value}\n'])['hosts'][0]
+        for key, item in expected.items():
+            assert host[key] == item
+        written = host_to_line(host)[len('dhcp-host='):].split(', ')
+        assert sorted(written) == sorted(f for f in value.split(',') if f)
+
+    def test_cleared_boxes_leave_no_empty_fields(self) -> None:
+        """Clearing a text box does not write ", ," into the line."""
+        line = host_to_line({'mac': [''], 'name': 'a', 'extra': ['', ' '], 'lease': '1h'})
+        assert line == 'dhcp-host=a, 1h'
+
+    @pytest.mark.parametrize('fields', [
+        {'comment': 'x\ndhcp-script=/tmp/evil'}, {'mac': ['a\rb']},
+        {'mac': 'not a list'}, {'name': 5},
+    ])
+    def test_unwritable_entry_is_refused(self, fields: dict) -> None:
+        """An entry that would not end up as one line is reported, not written."""
+        lines, report = apply_changes(
+            ['port=53\n'], [{'changed': True, 'appended': True, **fields}])
+        assert lines == ['port=53\n']
+        assert [r['status'] for r in report] == ['invalid']
+
+    def test_infinite_lease(self) -> None:
+        """An expiry of 0 means the lease never expires, not 1970."""
+        lease = parse_leases(['0 aa:bb:cc:dd:ee:01 192.168.1.5 nas *\n'])[0]
+        assert lease['timestamp'] == 'never'
