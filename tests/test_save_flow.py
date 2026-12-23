@@ -278,3 +278,9 @@ class TestSaveRobustness:
         res = make_app(files).post(
             '/api/save', body, content_type='application/json', status=400)
         assert res.json['error']
+
+    def test_missing_files_are_mentioned(self, files) -> None:
+        """The page says why a table is missing."""
+        files['config'].unlink()
+        text = make_app(files).get('/').text
+        assert 'The config file' in text and 'was not found' in text

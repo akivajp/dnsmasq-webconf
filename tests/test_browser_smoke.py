@@ -14,6 +14,8 @@ Skipped where headless Chrome / Chromium is not available.
 
 from __future__ import annotations
 
+import html
+import json
 import re
 import shutil
 import struct
@@ -23,7 +25,7 @@ import threading
 import zlib
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Iterator
+from typing import Any, Callable, Iterator
 
 import pytest
 from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
@@ -152,6 +154,7 @@ class TestBrowserSmoke:
         )
         # Page output is not kept in a temp area, so save the dump for inspection
         (tmp_path / 'rendered.html').write_text(dom, encoding='utf-8')
+
     def test_text_editor_shows_file(self, server: str) -> None:
         """The text editor page (#18) puts the config text into its textarea."""
         browser = _find_browser()
@@ -201,3 +204,204 @@ class TestBrowserSmoke:
                     idat += data[pos + 8:pos + 8 + length]
                 pos += 12 + length
             assert len(zlib.decompress(idat)) == height * (1 + width * channels)
+
+
+# Loads the page in a frame, runs a scenario in it and writes the returned value
+# into the DOM, for --dump-dom to read back. ``w`` is the window of the page
+DRIVER_HTML = """\
+<!doctype html>
+<pre id="result"></pre>
+<iframe id="page" src="/" style="width:1400px;height:900px"></iframe>
+<script>
+  var started = false;
+  document.getElementById('page').onload = function () {
+    if (started) { return; }  // the page reloads itself after a save
+    started = true;
+    var w = this.contentWindow;
+    // jQuery 3 runs ready handlers asynchronously
+    setTimeout(async function () {
+      var result;
+      try {
+        result = await (async function (w, $) { SCENARIO })(w, w.$);
+      } catch (error) {
+        result = {error: String(error.stack)};
+      }
+      document.getElementById('result').textContent = JSON.stringify(result);
+    }, 300);
+  };
+</script>
+"""
+
+
+@pytest.fixture
+def drive(tmp_path) -> Iterator[Callable[..., Any]]:
+    """Return a function that runs a JavaScript scenario on the main page."""
+    servers: list[WSGIServer] = []
+
+    def run(scenario: str, config: str = CONFIG_BODY, **kwargs: Any) -> Any:
+        paths = {}
+        for name, body in (
+            ('config', config), ('leases', LEASES_BODY), ('hosts', HOSTS_BODY),
+        ):
+            path = tmp_path / name
+            path.write_text(body, encoding='utf-8')
+            paths[f'{name}_file'] = str(path)
+        app = create_app(Settings(refresh_interval=0, **paths, **kwargs))
+
+        def wrapped(environ: dict[str, Any], start_response: Callable[..., Any]) -> Any:
+            if environ['PATH_INFO'] != '/__driver':
+                return app(environ, start_response)
+            start_response('200 OK', [('Content-Type', 'text/html; charset=utf-8')])
+            return [DRIVER_HTML.replace('SCENARIO', scenario).encode('utf-8')]
+
+        httpd = make_server('127.0.0.1', 0, wrapped, handler_class=_QuietHandler)
+        servers.append(httpd)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        browser = _find_browser()
+        assert browser is not None
+        dom = subprocess.run(
+            [
+                browser, '--headless', '--disable-gpu', '--no-sandbox',
+                '--password-store=basic', '--virtual-time-budget=5000',
+                '--dump-dom', f'http://127.0.0.1:{httpd.server_port}/__driver',
+            ],
+            capture_output=True, text=True, timeout=30, check=True,
+        ).stdout
+        match = re.search(r'<pre id="result">(.+?)</pre>', dom, re.S)
+        assert match is not None, 'the scenario did not finish'
+        result = json.loads(html.unescape(match.group(1)))
+        assert not (isinstance(result, dict) and 'error' in result), result['error']
+        return result
+
+    yield run
+    for httpd in servers:
+        httpd.shutdown()
+
+
+# Wait until the page has reloaded itself after a successful save
+WAIT_FOR_RELOAD = """
+    await new Promise(function (resolve) {
+        document.getElementById('page').addEventListener('load', function () {
+            setTimeout(resolve, 300);
+        });
+    });
+    w = document.getElementById('page').contentWindow; $ = w.$;
+"""
+
+
+@pytest.mark.skipif(_find_browser() is None, reason='headless browser not available')
+class TestBrowserInteraction:
+    """Use the main page the way a person would, in a real browser."""
+
+    def test_add_static_after_sorting(self, drive) -> None:
+        """Add Static reserves the device of its row, also in a sorted table."""
+        macs = drive("""
+            $('#dhcp-leases .sort-button[data-key=addr]').click().click();
+            var row = $('#dhcp-leases tbody tr').first();
+            var shown = row.find('td[data-key=mac]').text();
+            row.find('.add-static').click();
+            return [shown, w.config.hosts[w.config.hosts.length - 1].mac[0]];
+        """)
+        assert macs == ['aa:bb:cc:dd:ee:06', 'aa:bb:cc:dd:ee:06']
+
+    def test_hide_disabled_keeps_leases_and_system_hosts(self, drive) -> None:
+        """Hiding disabled entries does not empty the tables that have none."""
+        counts = drive("""
+            $('#hide-commented').prop('checked', true).change();
+            $('#filter-text').val('192.168').trigger('input');
+            return ['dhcp-hosts', 'dhcp-leases', 'system-hosts'].map(function (id) {
+                return $('#' + id + ' td[data-key=addr]').length;
+            });
+        """, config=CONFIG_BODY + '#dhcp-host=aa:bb:cc:dd:ee:03, old, 192.168.1.12\n')
+        assert counts == [2, 2, 1]
+
+    def test_read_only_offers_no_editing(self, drive) -> None:
+        """In read-only mode there is nothing to edit or press."""
+        assert drive("""
+            return [$('.edit-host:enabled').length, $('.delete-host, .move').length,
+                    $('.add-static, .add-ignore, .save-hosts').length];
+        """, read_only=True) == [0, 0, 0]
+
+    def test_editing_keeps_the_focus(self, drive) -> None:
+        """Leaving an input does not replace the one the user moves to."""
+        assert drive("""
+            var next = $('#dhcp-hosts td[data-key=name] input')[0];
+            $('#dhcp-hosts td[data-key=addr] input').first().val('192.168.1.99').change();
+            return w.document.contains(next);
+        """) is True
+
+    def test_problems_are_marked(self, drive) -> None:
+        """Values dnsmasq would refuse are marked, and cleared once fixed."""
+        assert drive("""
+            var addr = $('#dhcp-hosts td[data-key=addr] input');
+            var counts = [];
+            function count() { counts.push($('.is-invalid').length); }
+            count();
+            addr.eq(1).val('192.168.1.10').change(); count();  // used twice
+            addr.eq(1).val('192.168.1.500').change(); count();
+            addr.eq(1).val('192.168.1.11').change(); count();
+            $('#dhcp-hosts td[data-key=mac] textarea').first().val('aa:bb').change(); count();
+            return counts;
+        """) == [0, 2, 1, 0, 1]
+
+    def test_device_that_is_already_reserved(self, drive) -> None:
+        """An upper-case MAC in the config is recognized in the lease table."""
+        assert drive("""
+            return [$('#dhcp-leases .badge').text(), $('#dhcp-leases .add-static').length];
+        """, config='dhcp-host=AA:BB:CC:DD:EE:05, laptop\n') == ['Reserved', 1]
+
+    def test_new_entry_is_shown_despite_the_filter(self, drive) -> None:
+        """A new blank entry shows up even if it does not match the filter."""
+        assert drive("""
+            $('#filter-text').val('nas').trigger('input');
+            $('.add-host[data-target=dhcp-hosts]').click();
+            return $('#dhcp-hosts td[data-key=addr]').length;
+        """) == 2
+
+    def test_deleting_an_unsaved_entry_leaves_no_trace(self, drive) -> None:
+        """An entry that was never saved is dropped, not written as a comment."""
+        assert drive("""
+            w.confirm = function () { return true; };
+            $('.add-host[data-target=dhcp-hosts]').click();
+            $('#dhcp-hosts .delete-host').last().click();
+            return w.config.hosts.length;
+        """) == 2
+
+    def test_moving_and_saving(self, drive, tmp_path) -> None:
+        """Moving an entry swaps the two lines in the file."""
+        status = drive("""
+            $('#dhcp-hosts .move').eq(1).click();
+            $('.save-hosts').first().click();
+        """ + WAIT_FOR_RELOAD + """
+            return $('#save-status').text();
+        """)
+        assert status == 'Saved 2 entries.'
+        lines = (tmp_path / 'config').read_text(encoding='utf-8').splitlines()
+        assert lines[2] == 'dhcp-host=aa:bb:cc:dd:ee:02, nas, 192.168.1.11'
+        assert lines[3] == (
+            'dhcp-host=aa:bb:cc:dd:ee:01, printer, 192.168.1.10 # office printer')
+
+    def test_failed_reload_command_is_shown(self, drive) -> None:
+        """If the reload command fails, the message survives the page reload."""
+        assert 'boom' in drive("""
+            $('#dhcp-leases .add-static').first().click();
+            $('.save-hosts').first().click();
+        """ + WAIT_FOR_RELOAD + """
+            return $('#save-status').text();
+        """, reload_command='echo boom; false')
+
+    def test_saving_again_after_a_partial_failure(self, drive, tmp_path) -> None:
+        """Entries saved the first time are not appended a second time."""
+        drive("""
+            w.config.hosts[0].line = 'changed on disk meanwhile';
+            $('#dhcp-hosts td[data-key=name] input').first().val('printer2').change();
+            $('#dhcp-leases .add-static').first().click();
+            for (var i = 0; i < 2; i++) {
+                $('.save-hosts').first().click();
+                await new Promise(function (resolve) { setTimeout(resolve, 300); });
+            }
+            return null;
+        """)
+        text = (tmp_path / 'config').read_text(encoding='utf-8')
+        assert text.count('aa:bb:cc:dd:ee:05') == 1
+        assert 'printer2' not in text

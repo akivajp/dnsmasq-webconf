@@ -82,7 +82,7 @@ class TestIndex:
     def test_renders_successfully(self, files) -> None:
         res = make_app(files).get('/')
         assert res.status_code == 200
-        assert 'Dnsmasq Configurator' in res.text
+        assert 'Dnsmasq WebConf' in res.text
 
     def test_serves_bundled_assets_not_cdn(self, files) -> None:
         """No external CDN is referenced, so it works on an isolated LAN."""

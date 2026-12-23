@@ -24,7 +24,7 @@ $(function () {
     }
 
     function update_save_button() {
-        tag_save.toggleClass('disabled', !is_dirty());
+        tag_save.prop('disabled', !is_dirty());
     }
 
     // Show the save result. Values from the server are inserted as text nodes.
@@ -52,7 +52,7 @@ $(function () {
     function save(force) {
         if (read_only) { return; }
         var text = tag_text.val();
-        tag_save.addClass('disabled');
+        tag_save.prop('disabled', true);
         $.ajax({
             type: 'POST',
             url: '/api/save-text',
@@ -62,11 +62,9 @@ $(function () {
                 if (result.status === 'CONFLICT') {
                     // Someone else wrote the file since it was loaded. Keep the
                     // edits and let the user decide whether to overwrite
-                    var button_force = $('<a class="btn btn-danger text-white">Overwrite Anyway</a>')
-                        .css('cursor', 'pointer')
+                    var button_force = $('<button type="button" class="btn btn-danger">Overwrite Anyway</button>')
                         .click(function () { save(true); });
-                    var button_reload = $('<a class="btn btn-outline-secondary">Reload and Discard My Edits</a>')
-                        .css('cursor', 'pointer')
+                    var button_reload = $('<button type="button" class="btn btn-outline-secondary">Reload and Discard My Edits</button>')
                         .click(function () {
                             leaving = true;
                             window.location.reload();
@@ -96,7 +94,8 @@ $(function () {
                 saved_text = text;
                 var details = [];
                 if (result.reload && result.reload.returncode !== 0) {
-                    details.push('Reload command failed: ' + (result.reload.output || ''));
+                    details.push('The reload command failed, so dnsmasq may still use '
+                        + 'the old settings: ' + (result.reload.output || 'no output'));
                 }
                 show_status(
                     details.length ? 'warning' : 'success',
@@ -106,21 +105,20 @@ $(function () {
                 update_save_button();
             },
             error: function (xhr) {
+                // The server answers errors as {"error": "..."}
+                var detail = (xhr.responseJSON && xhr.responseJSON.error)
+                    || (xhr.status ? '' : 'The server could not be reached.');
                 show_status(
-                    'danger',
-                    'Save failed (HTTP ' + xhr.status + ')',
-                    [xhr.responseText ? String(xhr.responseText).slice(0, 300) : '']
+                    'danger', 'Save failed (HTTP ' + xhr.status + ')',
+                    detail ? [detail] : []
                 );
                 update_save_button();
             },
         });
     }
 
-    $('a').css('cursor', 'pointer');
     tag_text.on('input', update_save_button);
-    tag_save.click(function () {
-        if (!tag_save.hasClass('disabled')) { save(false); }
-    });
+    tag_save.click(function () { save(false); });
     // Ctrl+S / Cmd+S saves instead of opening the browser's "Save page" dialog
     $(document).on('keydown', function (e) {
         if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {

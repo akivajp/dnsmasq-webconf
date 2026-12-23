@@ -1,3 +1,7 @@
+{# One column header; clicking it sorts the table by that column #}
+{% macro sortable(key, label, editable=false) -%}
+<th scope="col"><button type="button" class="sort-button" data-key="{{ key }}"{% if editable %} data-editable="1"{% endif %}>{{ label }}</button></th>
+{%- endmacro %}
 <!doctype html>
 <html lang="en">
   <head>
@@ -6,20 +10,35 @@
 
     {# Serve only CSS/JS bundled with the package, so it works on an isolated LAN #}
     <link rel="stylesheet" href="/static/vendor/bootstrap.min.css">
+    {# No icon is bundled; an empty one avoids a 404 for /favicon.ico #}
+    <link rel="icon" href="data:,">
     <style>
+      body { background: #f4f5f7; }
+      .card-header { background: #fff; }
+      .card-header .path { font-size: 0.875rem; overflow-wrap: anywhere; }
+      .table { margin-bottom: 0; background: #fff; }
+      .table thead th { border-top: 0; white-space: nowrap; }
+      /* Column headers are buttons (reachable by keyboard) that look like text */
+      .sort-button {
+        padding: 0; border: 0; background: none; color: inherit; font: inherit;
+      }
+      .sort-button:hover { text-decoration: underline; }
       /* Keep inputs wide enough to read; on a narrow screen the table then
          scrolls sideways inside .table-responsive instead of squeezing them (#17) */
       td[data-key] .form-control { min-width: 7rem; }
       td[data-key="addr"] .form-control { min-width: 9.5rem; }
       td[data-key="mac"] .form-control { min-width: 11.5rem; }
       td[data-key="lease"] .form-control { min-width: 5rem; }
+      td[data-key="timestamp"] { white-space: nowrap; }
+      td[data-key="addr"], td[data-key="mac"], td[data-key="id"] {
+        font-variant-numeric: tabular-nums;
+      }
       @media (max-width: 575.98px) {
-        .card-header.h2 { font-size: 1.25rem; overflow-wrap: anywhere; }
         .card-body { padding: 0.75rem; }
       }
     </style>
 
-    <title>Dnsmasq Configurator</title>
+    <title>Dnsmasq WebConf</title>
   </head>
   <body>
     <script src="/static/vendor/jquery.min.js"></script>
@@ -37,169 +56,172 @@
     </script>
     <script src="/static/main.js?{{ timestamp }}"></script>
 
-    <div class="container-fluid">
-      <nav class="navbar navbar-dark bg-primary">
-        <h1 class="h1 navbar-brand">Dnsmasq Configurator</h1>
-        <span class="navbar-text text-white-50 small">
-          v{{ version }}{% if read_only %} &middot; read-only{% endif %}
-        </span>
-        {% if has_text_editor %}
-        {# Whole-file editor that keeps the file exactly as written (#18) #}
-        <a class="btn btn-sm btn-outline-light ml-auto" href="/edit">
-          {{ 'View' if read_only else 'Edit' }} as Text
-        </a>
+    <nav class="navbar navbar-dark bg-dark">
+      <h1 class="navbar-brand mb-0">Dnsmasq WebConf</h1>
+      <span class="navbar-text small">
+        v{{ version }}{% if read_only %} <span class="badge badge-light">read-only</span>{% endif %}
+      </span>
+      {% if has_text_editor %}
+      {# Whole-file editor that keeps the file exactly as written (#18) #}
+      <a class="btn btn-sm btn-outline-light ml-auto" href="/edit">
+        {{ 'View' if read_only else 'Edit' }} as Text
+      </a>
+      {% endif %}
+    </nav>
+
+    <main class="container-fluid py-3">
+      {# Area that shows the user the save result (success / conflicts) #}
+      <div id="save-status" role="status"></div>
+
+      {% for label, path in missing_files %}
+      <div class="alert alert-warning">
+        The {{ label }} file <code>{{ path }}</code> was not found, so its table is not shown.
+        {% if label == 'config' and not read_only %}
+        <a class="alert-link" href="/edit">Create it as text</a>, or set <code>--config</code>.
         {% endif %}
-      </nav>
-    </div>
+      </div>
+      {% endfor %}
 
-    {# Area that shows the user the save result (success / conflicts) #}
-    <div class="container-fluid my-2">
-      <div id="save-status"></div>
-    </div>
-
-    <div class="container-fluid my-2">
-      <div class="card">
-        <h2 class="h2 card-header">
-          Filters
-        </h2>
-        <div class="card-body">
-          <div class="form-row align-items-center">
-            <div class="col-auto">
-              <input type="search" id="filter-text" class="form-control"
-                     placeholder="Filter by name, IP, MAC&hellip;">
-            </div>
-            <div class="col-auto">
-              <input type="checkbox" id="hide-commented">
-              <label for="hide-commented">Hide Hosts Commented-Out</label>
-            </div>
+      <div class="form-row align-items-center mb-3">
+        <div class="col-12 col-sm-6 col-lg-4">
+          <input type="search" id="filter-text" class="form-control"
+                 aria-label="Filter all tables"
+                 placeholder="Filter by name, IP, MAC or comment&hellip;">
+        </div>
+        <div class="col-auto mt-2 mt-sm-0">
+          <div class="custom-control custom-checkbox">
+            <input type="checkbox" id="hide-commented" class="custom-control-input">
+            <label for="hide-commented" class="custom-control-label">Hide disabled entries</label>
           </div>
         </div>
       </div>
-    </div>
 
-    {% if has_config %}
-    <div class="container-fluid my-2">
-      <div class="card">
-        <h2 class="h2 card-header">
-            DHCP Hosts ({{ config_file }})
-        </h2>
+      {% if has_config %}
+      <section class="card mb-3">
+        <div class="card-header">
+          <h2 class="h5 mb-0">DHCP Hosts</h2>
+          <span class="path text-muted">{{ config_file }}</span>
+        </div>
         <div class="card-body">
           <div class="table-responsive">
-            <table id="dhcp-hosts" class="table table-bordered">
-              <thead>
-                <tr class="table-primary">
-                  <th class="text-center"><a class="sort-button" data-editable="1" data-key="valid">Valid</a></th>
-                  <th class="text-center"><a class="sort-button" data-key="num">#</a></th>
-                  <th class="text-center"><a class="sort-button" data-editable="1" data-key="addr">IP Address</a></th>
-                  <th class="text-center"><a class="sort-button" data-editable="1" data-key="name">Host Name</a></th>
-                  <th class="text-center"><a class="sort-button" data-editable="1" data-key="mac">Mac Addresses</a></th>
-                  <th class="text-center"><a class="sort-button" data-editable="1" data-key="lease">Lease Duration</a></th>
-                  <th class="text-center"><a class="sort-button" data-editable="1" data-key="extra">Extra Fields</a></th>
-                  <th class="text-center"><a class="sort-button" data-editable="1" data-key="comment">Comment</a></th>
-                  <th class="text-center"><span data-key="move">Control</span></th>
+            <table id="dhcp-hosts" class="table table-sm">
+              <thead class="thead-light">
+                <tr>
+                  {{ sortable('valid', 'Enabled', true) }}
+                  {{ sortable('num', '#') }}
+                  {{ sortable('addr', 'IP Address', true) }}
+                  {{ sortable('name', 'Host Name', true) }}
+                  {{ sortable('mac', 'MAC Addresses', true) }}
+                  {{ sortable('lease', 'Lease Time', true) }}
+                  {{ sortable('extra', 'Extra Fields', true) }}
+                  {{ sortable('comment', 'Comment', true) }}
+                  {% if not read_only %}
+                  <th scope="col"><span data-key="move">Actions</span></th>
+                  {% endif %}
                 </tr>
               </thead>
               <tbody></tbody>
             </table>
           </div>
           {% if not read_only %}
-          <a class="add-host btn btn-primary text-white" data-target="dhcp-hosts">Add</a>
-          <a class="save-hosts btn btn-primary text-white disabled">Save</a>
+          <div class="mt-3">
+            <button type="button" class="add-host btn btn-outline-primary" data-target="dhcp-hosts">Add</button>
+            <button type="button" class="save-hosts btn btn-primary" disabled>Save</button>
+          </div>
           {% endif %}
         </div>
-      </div>
-    </div>
-    {% endif %}
+      </section>
+      {% endif %}
 
-    {% if has_leases %}
-    <div class="container-fluid my-2">
-        <div class="card">
-            <h2 class="h2 card-header">
-                DHCP Leases ({{ leases_file }})
-            </h2>
-            <div class="card-body">
-              <div class="table-responsive">
-                <table id="dhcp-leases" class="table">
-                  <thead>
-                    <tr class="table-primary">
-                      <th class="text-center"><a class="sort-button" data-key="num">#</a></th>
-                      <th class="text-center"><a class="sort-button" data-key="timestamp">Issued</a></th>
-                      <th class="text-center"><a class="sort-button" data-key="mac">Mac Address</a></th>
-                      <th class="text-center"><a class="sort-button" data-key="addr">IP Address</a></th>
-                      <th class="text-center"><a class="sort-button" data-key="name">Host Name</a></th>
-                      <th class="text-center"><a class="sort-button" data-key="id">Client ID</a></th>
-                      {% if not read_only %}
-                      <th class="text-center"><span data-key="control">Control</span></th>
-                      {% endif %}
-                    </tr>
-                  </thead>
-                  <tbody></tbody>
-                </table>
-              </div>
-            </div>
+      {% if has_leases %}
+      <section class="card mb-3">
+        <div class="card-header">
+          <h2 class="h5 mb-0">DHCP Leases</h2>
+          <span class="path text-muted">{{ leases_file }}</span>
         </div>
-    </div>
-    {% endif %}
-
-    {% if has_config %}
-    <div class="container-fluid my-2">
-      <div class="card">
-        <h2 class="h2 card-header">
-          Ignored Hosts
-        </h2>
         <div class="card-body">
+          <div class="table-responsive">
+            <table id="dhcp-leases" class="table table-sm">
+              <thead class="thead-light">
+                <tr>
+                  {{ sortable('num', '#') }}
+                  {{ sortable('timestamp', 'Expires') }}
+                  {{ sortable('mac', 'MAC Address') }}
+                  {{ sortable('addr', 'IP Address') }}
+                  {{ sortable('name', 'Host Name') }}
+                  {{ sortable('id', 'Client ID') }}
+                  {% if has_config and not read_only %}
+                  <th scope="col"><span data-key="control">Actions</span></th>
+                  {% endif %}
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+      {% endif %}
+
+      {% if has_config %}
+      <section class="card mb-3">
+        <div class="card-header">
+          <h2 class="h5 mb-0">Ignored Hosts</h2>
           {# Explain the table; its name alone does not say it is a blocklist (#16) #}
-          <p class="card-text text-muted">
+          <span class="small text-muted">
             Blocklist: dnsmasq never answers DHCP requests from these MAC addresses
             (<code>dhcp-host=&lt;MAC&gt;,ignore</code>).
-          </p>
+          </span>
+        </div>
+        <div class="card-body">
           <div class="table-responsive">
-            <table id="ignored-hosts" class="table">
-              <thead>
-                <tr class="table-primary">
-                  <th class="text-center"><a class="sort-button" data-editable="1" data-key="valid">Valid</a></th>
-                  <th class="text-center"><a class="sort-button" data-key="num">#</a></th>
-                  <th class="text-center"><a class="sort-button" data-editable="1" data-key="name">Host Name</a></th>
-                  <th class="text-center"><a class="sort-button" data-editable="1" data-key="mac">Mac Addresses</a></th>
-                  <th class="text-center"><a class="sort-button" data-editable="1" data-key="comment">Comment</a></th>
-                  <th class="text-center"><span data-key="move">Control</span></th>
+            <table id="ignored-hosts" class="table table-sm">
+              <thead class="thead-light">
+                <tr>
+                  {{ sortable('valid', 'Enabled', true) }}
+                  {{ sortable('num', '#') }}
+                  {{ sortable('name', 'Host Name', true) }}
+                  {{ sortable('mac', 'MAC Addresses', true) }}
+                  {{ sortable('comment', 'Comment', true) }}
+                  {% if not read_only %}
+                  <th scope="col"><span data-key="move">Actions</span></th>
+                  {% endif %}
                 </tr>
               </thead>
               <tbody></tbody>
             </table>
           </div>
           {% if not read_only %}
-          <a class="add-host btn btn-primary text-white" data-target="ignored-hosts">Add</a>
-          <a class="save-hosts btn btn-primary text-white disabled">Save</a>
+          <div class="mt-3">
+            <button type="button" class="add-host btn btn-outline-primary" data-target="ignored-hosts">Add</button>
+            <button type="button" class="save-hosts btn btn-primary" disabled>Save</button>
+          </div>
           {% endif %}
         </div>
-      </div>
-    </div>
-    {% endif %}
+      </section>
+      {% endif %}
 
-    {% if has_hosts %}
-    <div class="container-fluid my-2">
-        <div class="card">
-            <h2 class="h2 card-header">
-                System's hosts file ({{ hosts_file }})
-            </h2>
-            <div class="card-body">
-              <div class="table-responsive">
-                <table id="system-hosts" class="table">
-                  <thead>
-                    <tr class="table-primary">
-                      <th class="text-center"><a class="sort-button" data-key="num">#</a></th>
-                      <th class="text-center"><a class="sort-button" data-key="addr">IP Address</a></th>
-                      <th class="text-center"><a class="sort-button" data-key="names">Host Names</a></th>
-                    </tr>
-                  </thead>
-                  <tbody></tbody>
-                </table>
-              </div>
-            </div>
+      {% if has_hosts %}
+      <section class="card mb-3">
+        <div class="card-header">
+          <h2 class="h5 mb-0">System Hosts File</h2>
+          <span class="path text-muted">{{ hosts_file }}</span>
         </div>
-    </div>
-    {% endif %}
-
+        <div class="card-body">
+          <div class="table-responsive">
+            <table id="system-hosts" class="table table-sm">
+              <thead class="thead-light">
+                <tr>
+                  {{ sortable('num', '#') }}
+                  {{ sortable('addr', 'IP Address') }}
+                  {{ sortable('names', 'Host Names') }}
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+      {% endif %}
+    </main>
   </body>
 </html>

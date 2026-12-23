@@ -6,7 +6,10 @@
 
     {# Serve only CSS/JS bundled with the package, so it works on an isolated LAN #}
     <link rel="stylesheet" href="/static/vendor/bootstrap.min.css">
+    {# No icon is bundled; an empty one avoids a 404 for /favicon.ico #}
+    <link rel="icon" href="data:,">
     <style>
+      body { background: #f4f5f7; }
       /* Let the textarea take all the height left under the toolbar */
       #config-text {
         flex: 1 1 auto;
@@ -19,7 +22,7 @@
       }
     </style>
 
-    <title>Edit {{ config_file }} - Dnsmasq Configurator</title>
+    <title>Edit {{ config_file }} - Dnsmasq WebConf</title>
   </head>
   <body class="d-flex flex-column vh-100">
     <script src="/static/vendor/jquery.min.js"></script>
@@ -32,16 +35,14 @@
     </script>
     <script src="/static/edit.js?{{ timestamp }}"></script>
 
-    <div class="container-fluid">
-      <nav class="navbar navbar-dark bg-primary">
-        <h1 class="h1 navbar-brand">Dnsmasq Configurator</h1>
-        <span class="navbar-text text-white-50 small">
-          v{{ version }}{% if read_only %} &middot; read-only{% endif %}
-        </span>
-      </nav>
-    </div>
+    <nav class="navbar navbar-dark bg-dark">
+      <h1 class="navbar-brand mb-0">Dnsmasq WebConf</h1>
+      <span class="navbar-text small">
+        v{{ version }}{% if read_only %} <span class="badge badge-light">read-only</span>{% endif %}
+      </span>
+    </nav>
 
-    <div class="container-fluid d-flex flex-column flex-grow-1 my-2">
+    <div class="container-fluid d-flex flex-column flex-grow-1 py-3">
       <div class="d-flex flex-wrap align-items-center mb-2">
         <h2 class="h5 mb-0 mr-auto text-break">
           {{ config_file }}{% if not exists %} <small class="text-muted">(new file)</small>{% endif %}
@@ -49,13 +50,14 @@
         <div class="mt-1">
           <a class="btn btn-outline-secondary" href="/">Back to Tables</a>
           {% if not read_only %}
-          <a id="save-text" class="btn btn-primary text-white disabled">Save</a>
+          <button type="button" id="save-text" class="btn btn-primary" disabled>Save</button>
           {% endif %}
         </div>
       </div>
       {# Area that shows the save result (success / conflict / validation error) #}
-      <div id="save-status"></div>
+      <div id="save-status" role="status"></div>
       <textarea id="config-text" class="form-control text-monospace"
+                aria-label="Content of {{ config_file }}"
                 spellcheck="false" autocapitalize="off" autocomplete="off"
                 {% if read_only %}readonly{% endif %}></textarea>
     </div>
