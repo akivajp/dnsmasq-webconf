@@ -8,12 +8,17 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         # Test on the oldest, a middle, and the newest of the declared supported Python versions
-        python-version: ['3.9', '3.11', '3.14']
+        python-version: ['3.11', '3.14']
+        os: [ubuntu-latest]
+        include:
+          # Python 3.9 is not provided for Ubuntu 26.04, which ubuntu-latest now is
+          - python-version: '3.9'
+            os: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
 
