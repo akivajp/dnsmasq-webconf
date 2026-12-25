@@ -10,6 +10,8 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 - Editing an entry with a `#` inside a value, such as `id:foo#1`, turned the rest of the
   line, including the IP address, into a comment. As in dnsmasq, a `#` now starts a
   comment only after whitespace and outside double quotes.
+- Entries written with spaces around the `=` (`dhcp-host = ...`), which dnsmasq accepts,
+  were missing from the tables, so a reserved device was offered for reservation again.
 
 ## [0.6.0] - 2026-12-23
 

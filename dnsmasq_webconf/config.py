@@ -43,6 +43,9 @@ RE_LEASE_TIME = re.compile(r'[0-9]+[smhdw]?', re.IGNORECASE)
 # Directive handled in the config file
 DHCP_HOST_PREFIX = 'dhcp-host='
 
+# dnsmasq also accepts spaces around the "="
+RE_DHCP_HOST = re.compile(r'dhcp-host\s*=')
+
 # A quoted string (in which "," and "#" have no special meaning), or the "#" of a
 # trailing comment. As in dnsmasq, a "#" starts a comment only after whitespace
 RE_QUOTED_OR_COMMENT = re.compile(r'"(?:\\.|[^"\\])*"?|(?<=\s)#')
@@ -195,10 +198,11 @@ def parse_config(lines: Iterable[str]) -> dict[str, Any]:
         if remain[:1] == '#':
             commented = True
             remain = remain[1:].strip()
-        if not remain.startswith(DHCP_HOST_PREFIX):
+        directive = RE_DHCP_HOST.match(remain)
+        if not directive:
             continue
         # The trailing comment is round-tripped as a UI note
-        remain, comment = _split_comment(remain[len(DHCP_HOST_PREFIX):])
+        remain, comment = _split_comment(remain[directive.end():])
         host = _parse_dhcp_host(remain)
         if comment is not None:
             host['comment'] = comment

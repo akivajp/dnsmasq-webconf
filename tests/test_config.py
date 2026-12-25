@@ -105,6 +105,11 @@ class TestParseConfig:
         all_lines = [h['line'] for h in config['hosts'] + config['ignored_hosts']]
         assert not any('dhcp-range' in line for line in all_lines)
 
+    def test_spaces_around_the_equals_sign(self) -> None:
+        """dnsmasq accepts them, so the entry must not be missing in the table."""
+        host = parse_config(['dhcp-host = aa:bb:cc:dd:ee:01, nas\n'])['hosts'][0]
+        assert (host['mac'], host['name']) == (['aa:bb:cc:dd:ee:01'], 'nas')
+
     def test_empty_file_reports_zero_lines(self) -> None:
         """num_lines is present even for an empty file (an old implementation bug)."""
         config = parse_config([])
