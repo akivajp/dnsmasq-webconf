@@ -156,7 +156,8 @@ $(function () {
     }
 
     // Show the save result to the user (previously success/failure was not shown)
-    function show_status(level, title, details) {
+    // reload_failed: offer to run the reload command again
+    function show_status(level, title, details, reload_failed) {
         var tag_alert = $('<div class="alert">')
             .addClass('alert-' + level)
             .append($('<strong>').text(title));
@@ -168,22 +169,23 @@ $(function () {
             });
             tag_alert.append(tag_list);
         }
+        if (reload_failed) { tag_alert.append(reload_button(show_status)); }
         $('#save-status').empty().append(tag_alert);
         // The Save buttons may be far down the page
         $('#save-status')[0].scrollIntoView({block: 'nearest'});
     }
 
     // Keep a message across the reload that follows a successful save
-    function flash_status(level, title, details) {
+    function flash_status(level, title, details, reload_failed) {
         try {
-            sessionStorage.setItem('flash', JSON.stringify([level, title, details]));
+            sessionStorage.setItem('flash', JSON.stringify([level, title, details, reload_failed]));
         } catch (e) { /* storage is unavailable; the message is just not shown */ }
     }
     function show_flash() {
         try {
             var flash = JSON.parse(sessionStorage.getItem('flash'));
             sessionStorage.removeItem('flash');
-            if (flash) { show_status(flash[0], flash[1], flash[2]); }
+            if (flash) { show_status(flash[0], flash[1], flash[2], flash[3]); }
         } catch (e) { /* as above */ }
     }
 
@@ -580,7 +582,8 @@ $(function () {
                 var saved = 'Saved ' + result.applied
                     + (result.applied === 1 ? ' entry' : ' entries');
                 if (failed.length === 0) {
-                    flash_status(details.length ? 'warning' : 'success', saved + '.', details);
+                    flash_status(details.length ? 'warning' : 'success', saved + '.', details,
+                        details.length > 0);
                     // Appending shifts line numbers, so always reload after saving.
                     // Suppress the leave-page warning for this reload
                     saving = true;
@@ -595,7 +598,8 @@ $(function () {
                     failed.map(function (r) {
                         return r.host + (r.line_num ? ' (line ' + r.line_num + ')' : '')
                             + ': ' + r.message;
-                    }).concat(details)
+                    }).concat(details),
+                    details.length > 0
                 );
                 $('<button type="button" class="btn btn-sm btn-outline-secondary mt-2">')
                     .text('Reload and Discard My Edits')

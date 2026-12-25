@@ -10,6 +10,11 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 - Other sites can no longer show the pages in a frame, which could trick someone into
   changing entries with a click meant for something else.
 
+### Added
+
+- If the reload command fails after a save, a button next to the message runs it again.
+  Saving again did not, unless something else was changed.
+
 ### Fixed
 
 - Editing an entry with a `#` inside a value, such as `id:foo#1`, turned the rest of the

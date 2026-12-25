@@ -474,6 +474,20 @@ def create_app(settings: Settings) -> bottle.Bottle:
             result['reload'] = run_command(settings.reload_command)
         return json.dumps(result)
 
+    @app.route('/api/reload', method='POST')
+    @require_auth
+    def reload() -> str:
+        """Run the reload command again, after it failed following a save."""
+        require_same_origin()
+        bottle.response.headers['Content-Type'] = 'application/json'
+        bottle.response.headers['Cache-Control'] = 'no-store'
+
+        if settings.read_only:
+            raise bottle.HTTPError(403, 'The server is running in read-only mode')
+        if not settings.reload_command:
+            raise bottle.HTTPError(400, 'No reload command is specified')
+        return json.dumps({'reload': run_command(settings.reload_command)})
+
     @app.route('/api/save-text', method='POST')
     @require_auth
     def save_text() -> str:

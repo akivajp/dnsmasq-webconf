@@ -54,6 +54,7 @@
       // Auto-refresh interval for the lease list (seconds). 0 disables refreshing
       var refresh_interval = {{ refresh_interval | default(0) }};
     </script>
+    <script src="/static/reload.js?{{ timestamp }}"></script>
     <script src="/static/main.js?{{ timestamp }}"></script>
 
     <nav class="navbar navbar-dark bg-dark">

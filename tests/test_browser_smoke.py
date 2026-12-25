@@ -415,6 +415,36 @@ class TestBrowserInteraction:
             return $('#save-status').text();
         """, reload_command='echo boom; false')
 
+    def test_reload_command_can_be_run_again(self, drive, tmp_path) -> None:
+        """The button runs the command until it succeeds, without another save."""
+        texts = drive("""
+            $('#dhcp-leases .add-static').first().click();
+            $('.save-hosts').first().click();
+        """ + WAIT_FOR_RELOAD + """
+            var texts = [];
+            for (var i = 0; i < 2; i++) {
+                $('.retry-reload').click();
+                await new Promise(function (resolve) { setTimeout(resolve, 300); });
+                texts.push($('#save-status').text());
+            }
+            return texts;
+        """, reload_command=f'echo x >> {tmp_path}/runs; test $(wc -l < {tmp_path}/runs) = 3')
+        assert texts[0].startswith('The reload command failed again.')
+        assert texts[1] == 'The reload command succeeded.'
+
+    def test_reload_command_can_be_run_again_from_the_text_editor(self, drive, tmp_path) -> None:
+        assert drive("""
+            w.location = '/edit';
+        """ + WAIT_FOR_RELOAD + """
+            $('#config-text').val('port=53').trigger('input');
+            $('#save-text').click();
+            await new Promise(function (resolve) { setTimeout(resolve, 300); });
+            $('.retry-reload').click();
+            await new Promise(function (resolve) { setTimeout(resolve, 300); });
+            return $('#save-status').text();
+        """, reload_command=f'echo x >> {tmp_path}/runs; test $(wc -l < {tmp_path}/runs) = 2',
+        ) == 'The reload command succeeded.'
+
     def test_saving_again_after_a_partial_failure(self, drive, tmp_path) -> None:
         """Entries saved the first time are not appended a second time."""
         drive("""

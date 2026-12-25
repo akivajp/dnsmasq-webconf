@@ -361,6 +361,28 @@ class TestDnsRebinding:
             main(['--allowed-host', 'https://dns.example.com'])
 
 
+class TestReloadAgain:
+    """Check ``/api/reload``, which the button after a failed reload uses."""
+
+    def test_runs_the_command_without_a_change(self, files, tmp_path) -> None:
+        app = make_app(files, reload_command=f'echo x >> {tmp_path}/runs; echo done; false')
+        result = app.post('/api/reload').json['reload']
+        assert (result['returncode'], result['output']) == (1, 'done')
+        assert (tmp_path / 'runs').read_text(encoding='utf-8') == 'x\n'
+        assert files['config'].read_text(encoding='utf-8') == CONFIG_BODY
+
+    def test_is_protected_like_saving(self, files, tmp_path) -> None:
+        command = f'touch {tmp_path}/ran'
+        make_app(files).post('/api/reload', status=400)
+        make_app(files, reload_command=command, read_only=True).post(
+            '/api/reload', status=403)
+        make_app(files, reload_command=command, credentials=Credentials('a', 'b')).post(
+            '/api/reload', status=401)
+        make_app(files, reload_command=command).post(
+            '/api/reload', headers={'Origin': 'http://evil.example'}, status=403)
+        assert not (tmp_path / 'ran').exists()
+
+
 class TestDuplicateAddresses:
     """Check that an address someone else reserved meanwhile is not reserved twice."""
 

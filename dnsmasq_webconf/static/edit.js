@@ -49,6 +49,11 @@ $(function () {
         $('#save-status').empty().append(tag_alert);
     }
 
+    function show_reload_result(level, title, details, failed) {
+        show_status(level, title, details,
+            failed ? [reload_button(show_reload_result)] : []);
+    }
+
     function save(force) {
         if (read_only) { return; }
         var text = tag_text.val();
@@ -100,7 +105,8 @@ $(function () {
                 show_status(
                     details.length ? 'warning' : 'success',
                     result.changed ? 'Saved.' : 'No changes to save.',
-                    details
+                    details,
+                    details.length ? [reload_button(show_reload_result)] : []
                 );
                 update_save_button();
             },
