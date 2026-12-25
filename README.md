@@ -190,6 +190,11 @@ sudo touch /etc/dnsmasq.more.conf
 dnsmasq-webconf --config /etc/dnsmasq.more.conf
 ```
 
+If you use a directory instead (`conf-dir=/etc/dnsmasq.d`, the default on some
+distributions), dnsmasq also loads the `.bak` backup there and does not start because of
+the duplicate addresses. Limit it with `conf-dir=/etc/dnsmasq.d,*.conf`, or pass
+`--no-backup`.
+
 An error in the include file still keeps dnsmasq from starting, and with it DNS. Set
 `--test-command` to catch such errors before they are saved.
 

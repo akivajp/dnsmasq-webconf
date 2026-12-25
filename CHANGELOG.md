@@ -26,6 +26,9 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 - An entry longer than 1024 bytes, usually due to a long comment, is now refused with a
   message. dnsmasq takes the rest of such a line for another directive, and does not
   start.
+- With a config file in a directory that dnsmasq loads as a whole (`conf-dir`, such as
+  `/etc/dnsmasq.d`), the `.bak` file is loaded as well, and dnsmasq does not start because
+  of duplicate addresses. A warning at startup and the README now say how to avoid this.
 
 ## [0.6.0] - 2026-12-23
 

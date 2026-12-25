@@ -698,6 +698,15 @@ def main(argv: list[str] | None = None) -> int:
             'about to be saved', TEST_PATH_PLACEHOLDER,
         )
 
+    # Debian loads /etc/dnsmasq.d this way, for example
+    in_conf_dir = os.path.dirname(os.path.abspath(args.config)).endswith('.d')
+    if args.config and in_conf_dir and not args.no_backup and not args.read_only:
+        logger.warning(
+            'If dnsmasq loads the whole directory of %s (conf-dir), it also reads the '
+            '.bak backup and may not start because of duplicate addresses. Limit it to '
+            'conf-dir=DIR,*.conf or use --no-backup.', args.config,
+        )
+
     settings = Settings(
         hosts_file=args.hosts,
         leases_file=args.leases,

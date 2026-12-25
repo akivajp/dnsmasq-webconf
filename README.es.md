@@ -194,6 +194,10 @@ sudo touch /etc/dnsmasq.more.conf
 dnsmasq-webconf --config /etc/dnsmasq.more.conf
 ```
 
+Si usas un directorio (`conf-dir=/etc/dnsmasq.d`, lo predeterminado en algunas
+distribuciones), dnsmasq también carga la copia `.bak` y no arranca porque las direcciones
+están duplicadas. Limítalo con `conf-dir=/etc/dnsmasq.d,*.conf` o usa `--no-backup`.
+
 Aun así, un error en ese archivo impide que dnsmasq arranque y te deja sin DNS. Usa
 `--test-command` para detectar esos errores antes de guardar.
 

@@ -344,6 +344,17 @@ class TestDnsRebinding:
         assert main(argv) == 0
         assert seen[0].allowed_hosts == expected
 
+    @pytest.mark.parametrize('argv, warned', [
+        (['--config', '/nonexistent/dnsmasq.d/hosts.conf'], True),
+        (['--config', '/nonexistent/dnsmasq.d/hosts.conf', '--no-backup'], False),
+        (['--config', '/nonexistent/dnsmasq.more.conf'], False),
+    ])
+    def test_backup_in_a_conf_dir(self, monkeypatch, caplog, argv: list, warned: bool) -> None:
+        """dnsmasq would load the .bak file too, so this is pointed out at startup."""
+        monkeypatch.setattr('bottle.run', lambda **kwargs: None)
+        assert main(argv) == 0
+        assert ('conf-dir' in caplog.text) is warned
+
     def test_url_as_allowed_host_is_an_error(self) -> None:
         """A URL is refused at startup instead of never matching."""
         with pytest.raises(SystemExit):

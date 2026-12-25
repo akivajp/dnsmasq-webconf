@@ -179,6 +179,10 @@ sudo touch /etc/dnsmasq.more.conf
 dnsmasq-webconf --config /etc/dnsmasq.more.conf
 ```
 
+ディレクトリごと読み込む設定 (`conf-dir=/etc/dnsmasq.d`。一部のディストリビューションの既定) では、
+dnsmasq がバックアップの `.bak` も読み込み、アドレスの重複で起動しなくなります。
+`conf-dir=/etc/dnsmasq.d,*.conf` として対象を絞るか、`--no-backup` を指定してください。
+
 ファイルを分けても、その中に誤りがあれば dnsmasq は起動せず、名前解決も止まります。
 `--test-command` を指定して、保存前に誤りを見つけられるようにしてください。
 
