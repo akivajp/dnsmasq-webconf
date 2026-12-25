@@ -520,6 +520,36 @@ def _invalid_reason(host: Any) -> str | None:
     return None
 
 
+def _line_problem(lines: list[str], host: dict[str, Any]) -> dict[str, Any] | None:
+    """Check that the line an entry is to replace is still the one the UI loaded.
+
+    Args:
+        lines: Current lines of the config file.
+        host: Entry to be written over an existing line.
+
+    Returns:
+        The report fields saying why it cannot be written, or ``None`` if it can.
+    """
+    line_num = host.get('line_num')
+    if not isinstance(line_num, int):
+        return {'status': 'invalid', 'message': 'missing line_num'}
+    if not (1 <= line_num <= len(lines)):
+        return {
+            'status': 'out_of_range',
+            'line_num': line_num,
+            'message': 'line number is out of range',
+        }
+    # Compare with the original at load time to detect external modification.
+    # Line endings are left out: appending may have just added one
+    if _split_eol(lines[line_num - 1])[0] != _split_eol(str(host.get('line', '')))[0]:
+        return {
+            'status': 'conflict',
+            'line_num': line_num,
+            'message': 'file changed on disk since it was loaded; entry skipped',
+        }
+    return None
+
+
 def apply_changes(
     lines: list[str],
     hosts: Iterable[dict[str, Any]],
@@ -530,6 +560,9 @@ def apply_changes(
     When replacing an existing line, checks that it still matches the original
     the UI loaded; if not, it is reported as a conflict, not overwritten
     (optimistic locking).
+
+    Entries with ``moved`` set have traded lines with each other. Writing only some
+    of them would overwrite the others, so they are written all or not at all.
 
     Args:
         lines: All lines of the current config file.
@@ -545,6 +578,12 @@ def apply_changes(
     # Line ending for appended lines: the one the file already uses
     file_eol = (_split_eol(lines[0])[1] if lines else '') or '\n'
     report: list[dict[str, Any]] = []
+    hosts = list(hosts)
+    can_move = not any(
+        _invalid_reason(host) or (not host.get('appended') and _line_problem(lines, host))
+        for host in hosts
+        if isinstance(host, dict) and host.get('changed') and host.get('moved')
+    )
     for host in hosts:
         if isinstance(host, dict) and not host.get('changed', False):
             continue
@@ -558,7 +597,17 @@ def apply_changes(
             continue
         label = host.get('name') or (host.get('mac') or [''])[0] or '(no name)'
         new_line = host_to_line(host)
-        if host.get('appended', False):
+        appended = host.get('appended', False)
+        problem = None if appended else _line_problem(lines, host)
+        if problem is None and host.get('moved') and not can_move:
+            problem = {
+                'status': 'conflict',
+                'message': 'not moved, because another moved entry could not be saved',
+            }
+        if problem is not None:
+            report.append({'host': label, **problem})
+            continue
+        if appended:
             # Without this, a last line that lacks a newline would run into the new one
             if lines and not _split_eol(lines[-1])[1]:
                 lines[-1] += file_eol
@@ -570,34 +619,8 @@ def apply_changes(
                 'line': lines[-1],
             })
             continue
-        line_num = host.get('line_num')
-        if not isinstance(line_num, int):
-            report.append({
-                'status': 'invalid',
-                'host': label,
-                'message': 'missing line_num',
-            })
-            continue
-        if not (1 <= line_num <= len(lines)):
-            report.append({
-                'status': 'out_of_range',
-                'host': label,
-                'line_num': line_num,
-                'message': 'line number is out of range',
-            })
-            continue
-        # Compare with the original at load time to detect external modification.
-        # Line endings are left out: appending may have just added one
-        current, eol = _split_eol(lines[line_num - 1])
-        if current != _split_eol(str(host.get('line', '')))[0]:
-            report.append({
-                'status': 'conflict',
-                'host': label,
-                'line_num': line_num,
-                'message': 'file changed on disk since it was loaded; entry skipped',
-            })
-            continue
-        lines[line_num - 1] = new_line + eol
+        line_num = host['line_num']
+        lines[line_num - 1] = new_line + _split_eol(lines[line_num - 1])[1]
         report.append({
             'status': 'updated',
             'host': label,

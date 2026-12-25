@@ -193,6 +193,21 @@ class TestApplyChanges:
         # On conflict the original line is preserved
         assert lines[2] == modified[2]
 
+    @pytest.mark.parametrize('appended', [False, True])
+    def test_moved_entries_are_written_all_or_not_at_all(self, appended: bool) -> None:
+        """A conflict on one line must not let the other entry be overwritten."""
+        original = ['dhcp-host=one\n', 'dhcp-host=two\n']
+        first, second = parse_config(original)['hosts']
+        first.update(line_num=2, line=original[1], changed=True, moved=True)
+        second.update(line_num=1, line=original[0], changed=True, moved=True)
+        if appended:
+            # "one" was moved below an entry that is not saved yet
+            first.update(appended=True)
+        on_disk = ['dhcp-host=one # edited by hand\n', original[1]]
+        lines, report = apply_changes(on_disk, [first, second])
+        assert lines == on_disk
+        assert [r['status'] for r in report] == ['conflict', 'conflict']
+
     def test_out_of_range_line_num_is_reported(self) -> None:
         host = {'changed': True, 'line_num': 999, 'line': 'x', 'name': 'y'}
         _, report = apply_changes(SAMPLE_CONFIG, [host])

@@ -141,6 +141,9 @@ function move_order(hosts, uid, offset) {
     swap_field(host1, host2, 'num');
     host1.changed = true;
     host2.changed = true;
+    // Tells the server to write both or neither: each one overwrites the other's line
+    host1.moved = true;
+    host2.moved = true;
     return true;
 }
 
@@ -507,7 +510,7 @@ $(function () {
             if (r.status !== 'appended' && r.status !== 'updated') { return; }
             Object.assign(targets[i], {
                 line: r.line, line_num: r.line_num,
-                changed: false, appended: false, is_new: false,
+                changed: false, appended: false, moved: false, is_new: false,
             });
         });
         remove_entries(function (h) { return h.delete && !h.changed; });

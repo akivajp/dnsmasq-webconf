@@ -20,6 +20,9 @@ This project adheres to [Semantic Versioning](https://semver.org/).
   back.
 - A save that failed while writing the temporary file (e.g. on a full disk) left that
   file behind next to the config file.
+- **Moving entries could lose one** if the line of the other had been changed on disk
+  meanwhile: one was skipped as a conflict after its own line had been overwritten.
+  Moved entries are now saved together or not at all.
 
 ## [0.6.0] - 2026-12-23
 

@@ -381,6 +381,17 @@ class TestBrowserInteraction:
         assert lines[3] == (
             'dhcp-host=aa:bb:cc:dd:ee:01, printer, 192.168.1.10 # office printer')
 
+    def test_moving_with_a_conflict_loses_nothing(self, drive, tmp_path) -> None:
+        """If one of two swapped lines changed on disk, neither is overwritten."""
+        drive("""
+            w.config.hosts[0].line = 'changed on disk meanwhile';
+            $('#dhcp-hosts .move').eq(1).click();
+            $('.save-hosts').first().click();
+            await new Promise(function (resolve) { setTimeout(resolve, 300); });
+            return null;
+        """)
+        assert (tmp_path / 'config').read_text(encoding='utf-8') == CONFIG_BODY
+
     def test_failed_reload_command_is_shown(self, drive) -> None:
         """If the reload command fails, the message survives the page reload."""
         assert 'boom' in drive("""
