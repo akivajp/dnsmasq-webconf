@@ -73,10 +73,12 @@
       {# Area that shows the user the save result (success / conflicts) #}
       <div id="save-status" role="status"></div>
 
-      {% for label, path in missing_files %}
+      {% for file in unreadable_files %}
       <div class="alert alert-warning">
-        The {{ label }} file <code>{{ path }}</code> was not found, so its table is not shown.
-        {% if label == 'config' and not read_only %}
+        The {{ file.label }} file <code>{{ file.path }}</code>
+        {% if file.reason %}could not be read ({{ file.reason }}){% else %}was not found{% endif %},
+        so its table is not shown.
+        {% if file.label == 'config' and not file.reason and not read_only %}
         <a class="alert-link" href="/edit">Create it as text</a>, or set <code>--config</code>.
         {% endif %}
       </div>

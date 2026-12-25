@@ -275,13 +275,51 @@ def create_app(settings: Settings) -> bottle.Bottle:
                 os.unlink(tmp_path)
         return None
 
+    def read_config() -> tuple[str, list[str] | None]:
+        """Read the config file, reporting why if it cannot be read.
+
+        Returns:
+            Its digest and lines (an empty string and ``None`` if it does not exist).
+        """
+        try:
+            # Take the digest before reading, so a write in between shows up as a
+            # conflict on save instead of being silently overwritten
+            return file_digest(settings.config_file), read_lines(settings.config_file)
+        except OSError as exc:
+            logger.error('Could not read %s: %s', settings.config_file, exc)
+            raise bottle.HTTPError(
+                500, f'Could not read {settings.config_file}: {exc.strerror}',
+            )
+
     @app.route('/')
     @require_auth
     def index() -> str:
         """Render the main page."""
-        hosts_lines = read_lines(settings.hosts_file)
-        leases_lines = read_lines(settings.leases_file)
-        config_lines = read_lines(settings.config_file)
+        # Files that were specified but could not be read, to say why a table is
+        # missing. The other tables are still shown
+        unreadable: list[dict[str, str | None]] = []
+
+        def read_file(label: str, path: str | None) -> list[str] | None:
+            if not path:
+                return None
+            reason = None
+            try:
+                lines = read_lines(path)
+                if lines is not None:
+                    return lines
+                # Tell a missing file from one in a directory without access
+                os.stat(path)
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                logger.warning('Could not read %s: %s', path, exc)
+                reason = exc.strerror
+            unreadable.append({'label': label, 'path': path, 'reason': reason})
+            return None
+
+        config_lines = read_file('config', settings.config_file)
+        leases_lines = read_file('leases', settings.leases_file)
+        hosts_lines = read_file('hosts', settings.hosts_file)
 
         hosts = parse_hosts(hosts_lines) if hosts_lines is not None else None
         leases = parse_leases(leases_lines) if leases_lines is not None else None
@@ -299,14 +337,7 @@ def create_app(settings: Settings) -> bottle.Bottle:
             has_hosts=hosts is not None,
             has_leases=leases is not None,
             has_config=config is not None,
-            # Files that were specified but do not exist, to say why a table is missing
-            missing_files=[
-                (label, path) for label, path, found in (
-                    ('config', settings.config_file, config is not None),
-                    ('leases', settings.leases_file, leases is not None),
-                    ('hosts', settings.hosts_file, hosts is not None),
-                ) if path and not found
-            ],
+            unreadable_files=unreadable,
             # The text editor can also create a missing file, so it only needs a path
             has_text_editor=bool(settings.config_file),
             read_only=settings.read_only,
@@ -329,10 +360,7 @@ def create_app(settings: Settings) -> bottle.Bottle:
         """Render the full-page text editor for the config file (#18)."""
         if not settings.config_file:
             raise bottle.HTTPError(404, 'No config file is specified')
-        # Take the digest before reading, so a write in between shows up as a
-        # conflict on save instead of being silently overwritten
-        digest = file_digest(settings.config_file)
-        lines = read_lines(settings.config_file)
+        digest, lines = read_config()
         context = dict(
             # The text goes through JSON, not straight into the HTML, so that
             # bytes kept by surrogateescape do not break the UTF-8 response
@@ -398,8 +426,7 @@ def create_app(settings: Settings) -> bottle.Bottle:
         # The responses keep json.dumps' ASCII escaping: values from the file may
         # hold bytes kept by surrogateescape, which cannot be encoded as UTF-8
         with save_lock:
-            lines = read_lines(settings.config_file) or []
-            lines, report = apply_changes(lines, targets)
+            lines, report = apply_changes(read_config()[1] or [], targets)
             applied = sum(r['status'] in ('appended', 'updated') for r in report)
             # Don't touch the file if nothing changed
             if applied:
@@ -446,11 +473,11 @@ def create_app(settings: Settings) -> bottle.Bottle:
         with save_lock:
             # Optimistic locking: refuse if the file changed since the editor loaded
             # it, unless the user chose to overwrite anyway
-            current_digest = file_digest(settings.config_file)
+            current_digest, lines = read_config()
             if current_digest != base_digest and not force:
                 return json.dumps({'status': 'CONFLICT'})
 
-            current_lines = read_lines(settings.config_file) or []
+            current_lines = lines or []
             text = restore_newlines(text, current_lines)
             # Don't touch the file (or reload) if the content is the same
             if text == ''.join(current_lines) and current_digest:

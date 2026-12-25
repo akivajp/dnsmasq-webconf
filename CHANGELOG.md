@@ -29,6 +29,9 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 - With a config file in a directory that dnsmasq loads as a whole (`conf-dir`, such as
   `/etc/dnsmasq.d`), the `.bak` file is loaded as well, and dnsmasq does not start because
   of duplicate addresses. A warning at startup and the README now say how to avoid this.
+- If one of the files could not be read (often the lease file, for lack of permission),
+  the whole page failed with "Internal Server Error". The other tables are now shown,
+  with the file and the reason.
 
 ## [0.6.0] - 2026-12-23
 

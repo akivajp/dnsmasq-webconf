@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 from pathlib import Path
 
@@ -109,6 +110,36 @@ class TestIndex:
         # Regression test for an old bug: string "null" was truthy, showing the section
         assert 'DHCP Leases' not in res.text
         assert "System's hosts file" not in res.text
+
+    @pytest.mark.skipif(
+        not hasattr(os, 'geteuid') or os.geteuid() == 0, reason='root can read any file',
+    )
+    def test_unreadable_file_hides_only_its_table(self, files) -> None:
+        """A file without read permission is reported, and the rest is shown."""
+        files['leases'].chmod(0)
+        res = make_app(files).get('/')
+        assert 'DHCP Leases' not in res.text
+        assert 'could not be read (Permission denied)' in res.text
+        assert 'printer' in res.text
+
+    @pytest.mark.skipif(
+        not hasattr(os, 'geteuid') or os.geteuid() == 0, reason='root can read any file',
+    )
+    def test_unreadable_config_is_reported_by_the_api(self, files) -> None:
+        """Saving says why it failed, and does not take the file for an empty one."""
+        app = make_app(files)
+        files['config'].chmod(0)
+        assert 'could not be read' in app.get('/').text
+        host = {'mac': ['aa:bb:cc:dd:ee:09'], 'changed': True, 'appended': True}
+        for path, body in (
+            ('/api/save', {'hosts': [host]}),
+            ('/api/save-text', {'text': 'x', 'digest': '', 'force': True}),
+        ):
+            res = app.post_json(path, body, status=500)
+            assert 'Permission denied' in res.json['error']
+        app.get('/edit', status=500).mustcontain('Permission denied')
+        files['config'].chmod(0o600)
+        assert files['config'].read_text(encoding='utf-8') == CONFIG_BODY
 
     def test_empty_hosts_option_hides_hosts_table(self, files) -> None:
         """``--hosts ''`` hides the hosts table (workaround suggested in Issue #15)."""
