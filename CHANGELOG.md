@@ -23,6 +23,9 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 - **Moving entries could lose one** if the line of the other had been changed on disk
   meanwhile: one was skipped as a conflict after its own line had been overwritten.
   Moved entries are now saved together or not at all.
+- An entry longer than 1024 bytes, usually due to a long comment, is now refused with a
+  message. dnsmasq takes the rest of such a line for another directive, and does not
+  start.
 
 ## [0.6.0] - 2026-12-23
 

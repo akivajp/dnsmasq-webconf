@@ -47,6 +47,9 @@ DHCP_HOST_PREFIX = 'dhcp-host='
 # dnsmasq also accepts spaces around the "="
 RE_DHCP_HOST = re.compile(r'dhcp-host\s*=')
 
+# dnsmasq reads at most this many bytes of a line, and takes the rest for another line
+MAX_LINE_BYTES = 1024
+
 # A quoted string (in which "," and "#" have no special meaning), or the "#" of a
 # trailing comment. As in dnsmasq, a "#" starts a comment only after whitespace
 RE_QUOTED_OR_COMMENT = re.compile(r'"(?:\\.|[^"\\])*"?|(?<=\s)#')
@@ -517,6 +520,9 @@ def _invalid_reason(host: Any) -> str | None:
         # A line break would add another directive to the config file
         if '\n' in value or '\r' in value:
             return 'a field contains a line break'
+    size = len(host_to_line(host).encode('utf-8', errors='surrogatepass'))
+    if size > MAX_LINE_BYTES:
+        return f'the line is too long for dnsmasq ({size} bytes; at most {MAX_LINE_BYTES})'
     return None
 
 

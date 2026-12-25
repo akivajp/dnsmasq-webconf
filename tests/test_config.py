@@ -505,6 +505,8 @@ class TestNoDataLoss:
     @pytest.mark.parametrize('fields', [
         {'comment': 'x\ndhcp-script=/tmp/evil'}, {'mac': ['a\rb']},
         {'mac': 'not a list'}, {'name': 5},
+        # dnsmasq would take the end of a long comment for another directive
+        {'name': 'nas', 'comment': 'あ' * 400},
     ])
     def test_unwritable_entry_is_refused(self, fields: dict) -> None:
         """An entry that would not end up as one line is reported, not written."""
