@@ -15,6 +15,19 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 - If the reload command fails after a save, a button next to the message runs it again.
   Saving again did not, unless something else was changed.
 
+### Changed
+
+- **The backup of the config file is now named `<config>~` instead of `<config>.bak`.**
+  If dnsmasq loads the whole directory of the config file (`conf-dir`, such as
+  `/etc/dnsmasq.d`), it also loaded the `.bak` file, and did not start because of duplicate
+  addresses. It always skips files whose names end in `~`.
+
+  **This may need a change on your side**: a `.bak` file left by an earlier version is
+  neither updated nor removed, as it may be a copy of your own. Delete or move it if
+  dnsmasq loads its directory; a warning at startup points it out if the directory name
+  ends in `.d`. Scripts that read `<config>.bak` need the new name. There is no option for
+  the old name, but `--reload-command` can copy the backup to it.
+
 ### Fixed
 
 - Editing an entry with a `#` inside a value, such as `id:foo#1`, turned the rest of the
@@ -36,9 +49,6 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 - An entry longer than 1024 bytes, usually due to a long comment, is now refused with a
   message. dnsmasq takes the rest of such a line for another directive, and does not
   start.
-- With a config file in a directory that dnsmasq loads as a whole (`conf-dir`, such as
-  `/etc/dnsmasq.d`), the `.bak` file is loaded as well, and dnsmasq does not start because
-  of duplicate addresses. A warning at startup and the README now say how to avoid this.
 - Without root, saving a config file that belongs to another user or group made it the
   property of the user running dnsmasq-webconf. Its owner and group are now kept if the
   file itself is writable.

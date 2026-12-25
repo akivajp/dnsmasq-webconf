@@ -110,7 +110,7 @@ Arguments after the image name replace the default `8080 --host 0.0.0.0`, so app
 The config file must be writable by the user given with `--user` (here, your own), or
 saving fails with `Permission denied`.
 
-With a single file mounted as above, no `.bak` file is left on the host. Also restart the
+With a single file mounted as above, no backup is left on the host. Also restart the
 container after the file has been replaced on the host, which many editors and `sed -i` do
 when saving: until then, the container keeps showing and writing the old file, and your
 changes do not reach the host.
@@ -196,9 +196,10 @@ dnsmasq-webconf --config /etc/dnsmasq.more.conf
 ```
 
 If you use a directory instead (`conf-dir=/etc/dnsmasq.d`, the default on some
-distributions), dnsmasq also loads the `.bak` backup there and does not start because of
-the duplicate addresses. Limit it with `conf-dir=/etc/dnsmasq.d,*.conf`, or pass
-`--no-backup`.
+distributions), the backup next to the config file does no harm: dnsmasq skips files whose
+names end in `~`. Up to version 0.6.0, the backup was named `<config>.bak`, which dnsmasq
+loads as well, and it does not start because of the duplicate addresses. Delete or move
+such a file if one is left.
 
 An error in the include file still keeps dnsmasq from starting, and with it DNS. Set
 `--test-command` to catch such errors before they are saved.
@@ -225,7 +226,7 @@ ExecStart=/usr/local/bin/dnsmasq-webconf 8080 \
     --test-command 'dnsmasq --test -C "{path}"' \
     --reload "systemctl restart dnsmasq"
 # Optional hardening: make /usr, /boot and /etc read-only, except the config file.
-# The .bak backup cannot be written next to it then; a warning is logged instead.
+# The backup cannot be written next to it then; a warning is logged instead.
 NoNewPrivileges=true
 ProtectSystem=full
 ReadWritePaths=/etc/dnsmasq.more.conf
@@ -295,7 +296,7 @@ rather than a public issue.
    back to you rather than silently overwriting.
 4. The result is written to a temporary file in the same directory and moved into place
    with `os.replace()`, so an interrupted write cannot corrupt your config. The previous
-   contents are kept as `<config>.bak` (disable with `--no-backup`).
+   contents are kept as `<config>~` (disable with `--no-backup`).
 
 Deleted entries are written as `##dhcp-host=...` rather than being removed, so you can
 always recover them by hand.
@@ -303,7 +304,7 @@ always recover them by hand.
 The text editor (*Edit as Text*) saves the whole file instead. It remembers a SHA-256
 hash of the file as it was when you opened it; if the file has changed since, nothing is
 written until you choose *Overwrite Anyway*. Its saves go through the same
-`--test-command`, `.bak` and `--reload-command` steps. A file that uses Windows (CRLF)
+`--test-command`, backup and `--reload-command` steps. A file that uses Windows (CRLF)
 line endings throughout keeps them; if it mixes CRLF and LF, it is saved with LF.
 
 ## Scope and limitations

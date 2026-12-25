@@ -30,6 +30,8 @@ from .auth import (
     require_same_origin,
 )
 from .config import (
+    BACKUP_SUFFIX,
+    OLD_BACKUP_SUFFIX,
     apply_changes,
     apply_changes_without_duplicates,
     file_digest,
@@ -93,7 +95,7 @@ class Settings:
                 is replaced with the path of the target file.
             credentials: BASIC auth credentials. ``None`` means no auth.
             read_only: If true, the save API is disabled.
-            backup: Whether to keep a ``.bak`` file when saving.
+            backup: Whether to keep the previous content as ``<config>~`` when saving.
             refresh_interval: Auto-refresh interval of the lease list
                 (seconds). 0 disables it.
             allowed_hosts: Host names the server may be reached under, besides
@@ -694,7 +696,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         '--no-backup', action='store_true',
-        help='do not create a .bak file when saving',
+        help='do not keep the previous content as CONFIG~ when saving',
     )
     parser.add_argument(
         '--debug', action='store_true',
@@ -763,13 +765,17 @@ def main(argv: list[str] | None = None) -> int:
             'about to be saved', TEST_PATH_PLACEHOLDER,
         )
 
-    # Debian loads /etc/dnsmasq.d this way, for example
+    # A backup left by 0.6.0 or earlier. It is only pointed out, not removed, since
+    # nothing tells it apart from a copy that the user made. Debian loads
+    # /etc/dnsmasq.d as a whole, for example
+    old_backup = args.config + OLD_BACKUP_SUFFIX
     in_conf_dir = os.path.dirname(os.path.abspath(args.config)).endswith('.d')
-    if args.config and in_conf_dir and not args.no_backup and not args.read_only:
+    if args.config and in_conf_dir and os.path.isfile(old_backup):
         logger.warning(
-            'If dnsmasq loads the whole directory of %s (conf-dir), it also reads the '
-            '.bak backup and may not start because of duplicate addresses. Limit it to '
-            'conf-dir=DIR,*.conf or use --no-backup.', args.config,
+            'If dnsmasq loads the whole directory of %s (conf-dir), it also reads %s '
+            'and may not start because of duplicate addresses. Backups are now named '
+            '%s, which dnsmasq skips. Delete or move the old one if you do not need it.',
+            args.config, old_backup, args.config + BACKUP_SUFFIX,
         )
 
     settings = Settings(
