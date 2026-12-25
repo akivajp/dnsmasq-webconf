@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import errno
 import os
+import resource
 
 import pytest
 
@@ -294,6 +295,22 @@ class TestFileIO:
         assert sorted(p.name for p in tmp_path.iterdir()) == [
             'dnsmasq.conf', 'dnsmasq.conf.bak',
         ]
+
+    def test_failed_overwrite_restores_the_content(self, tmp_path) -> None:
+        """Running out of space while overwriting in place does not truncate the file."""
+        target = tmp_path / 'conf'
+        staged = tmp_path / 'staged'
+        target.write_text('old\n' * 100, encoding='utf-8')
+        staged.write_text('new\n' * 1000, encoding='utf-8')
+        # A file size limit makes the write fail halfway, like a full disk
+        soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (1000, hard))
+        try:
+            with pytest.raises(OSError):
+                config_module._overwrite_in_place(str(staged), str(target))
+        finally:
+            resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
+        assert target.read_text(encoding='utf-8') == 'old\n' * 100
 
     def test_other_rename_errors_are_not_swallowed(
         self, tmp_path, monkeypatch

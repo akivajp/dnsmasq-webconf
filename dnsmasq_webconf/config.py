@@ -13,6 +13,7 @@ from __future__ import annotations
 import datetime
 import errno
 import hashlib
+import io
 import logging
 import os
 import re
@@ -432,14 +433,39 @@ def promote_staged(path: str, tmp_path: str, backup: bool = True) -> None:
 def _overwrite_in_place(src_path: str, dst_path: str) -> None:
     """Overwrite ``dst_path`` with the content of ``src_path`` (keeps inode/mode).
 
+    If writing fails (e.g. the disk is full), the previous content is put back:
+    where this is used, there is often no ``.bak`` file to recover it from.
+
     Args:
         src_path: File holding the content to write.
         dst_path: File to overwrite.
     """
-    with open(src_path, 'rb') as src, open(dst_path, 'wb') as dst:
-        shutil.copyfileobj(src, dst)
-        dst.flush()
-        os.fsync(dst.fileno())
+    with open(src_path, 'rb') as src:
+        new_content = src.read()
+    # Unlike mode 'wb', this does not empty the file before anything is written.
+    # Unbuffered, so that a failed write leaves nothing behind to be flushed later
+    fd = os.open(dst_path, os.O_RDWR | os.O_CREAT, 0o600)
+    with os.fdopen(fd, 'r+b', buffering=0) as dst:
+        old_content = dst.read()
+        try:
+            _rewrite(dst, new_content)
+        except OSError:
+            try:
+                _rewrite(dst, old_content)
+            except OSError as exc:
+                logger.error('Could not restore %s: %s', dst_path, exc)
+            raise
+
+
+def _rewrite(fobj: io.FileIO, content: bytes) -> None:
+    """Replace the whole content of an open, unbuffered file."""
+    fobj.seek(0)
+    rest = memoryview(content)
+    while rest:
+        # An unbuffered write may write only a part
+        rest = rest[fobj.write(rest):]
+    fobj.truncate()
+    os.fsync(fobj.fileno())
 
 
 def write_lines_atomic(path: str, lines: list[str], backup: bool = True) -> None:

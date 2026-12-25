@@ -14,6 +14,10 @@ This project adheres to [Semantic Versioning](https://semver.org/).
   were missing from the tables, so a reserved device was offered for reservation again.
 - IPv6 addresses and client IDs with six colon-separated parts (`[2001:db8::1:2:3]`,
   `id:01:02:03:04:05`) were listed as MAC addresses and marked as invalid.
+- **Data loss when the disk is full.** Where the config file has to be overwritten in
+  place (a single file mounted into Docker, or a directory that is not writable), a
+  failed write left it truncated, without a `.bak` file. The previous content is now put
+  back.
 
 ## [0.6.0] - 2026-12-23
 
