@@ -312,6 +312,15 @@ class TestFileIO:
             resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
         assert target.read_text(encoding='utf-8') == 'old\n' * 100
 
+    def test_failed_staging_leaves_no_temp_file(self, tmp_path) -> None:
+        """A temp file that could not be written completely is removed."""
+        target = tmp_path / 'conf'
+        target.write_text('old\n', encoding='utf-8')
+        # A lone surrogate that does not stand for an invalid byte cannot be written
+        with pytest.raises(UnicodeEncodeError):
+            write_lines_atomic(str(target), ['\ud800\n'])
+        assert [p.name for p in tmp_path.iterdir()] == ['conf']
+
     def test_other_rename_errors_are_not_swallowed(
         self, tmp_path, monkeypatch
     ) -> None:

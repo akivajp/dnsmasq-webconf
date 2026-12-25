@@ -372,12 +372,17 @@ def stage_temp(path: str, lines: list[str]) -> str:
         # In that case create it in the system temp directory; on promotion,
         # promote_staged falls back to overwriting in place.
         fd, tmp_path = tempfile.mkstemp(prefix='.dnsmasq-webconf-')
-    with os.fdopen(
-        fd, 'w', encoding='utf-8', errors='surrogateescape', newline='',
-    ) as fobj:
-        fobj.writelines(lines)
-        fobj.flush()
-        os.fsync(fobj.fileno())
+    try:
+        with os.fdopen(
+            fd, 'w', encoding='utf-8', errors='surrogateescape', newline='',
+        ) as fobj:
+            fobj.writelines(lines)
+            fobj.flush()
+            os.fsync(fobj.fileno())
+    except BaseException:
+        # The caller does not know the path yet, so it cannot clean up
+        os.unlink(tmp_path)
+        raise
     # mkstemp creates files with 0600, so carry over the existing file's mode/owner.
     # Otherwise, in setups where dnsmasq runs as a different user, the config
     # file would become unreadable after the first save.

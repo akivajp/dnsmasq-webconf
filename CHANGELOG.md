@@ -18,6 +18,8 @@ This project adheres to [Semantic Versioning](https://semver.org/).
   place (a single file mounted into Docker, or a directory that is not writable), a
   failed write left it truncated, without a `.bak` file. The previous content is now put
   back.
+- A save that failed while writing the temporary file (e.g. on a full disk) left that
+  file behind next to the config file.
 
 ## [0.6.0] - 2026-12-23
 
