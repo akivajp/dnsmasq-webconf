@@ -5,6 +5,12 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Editing an entry with a `#` inside a value, such as `id:foo#1`, turned the rest of the
+  line, including the IP address, into a comment. As in dnsmasq, a `#` now starts a
+  comment only after whitespace and outside double quotes.
+
 ## [0.6.0] - 2026-12-23
 
 ### Security

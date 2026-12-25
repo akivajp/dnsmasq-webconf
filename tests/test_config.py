@@ -433,6 +433,20 @@ class TestNoDataLoss:
         written = host_to_line(host)[len('dhcp-host='):].split(', ')
         assert sorted(written) == sorted(f for f in value.split(',') if f)
 
+    @pytest.mark.parametrize('value, extra, comment', [
+        ('id:foo#1,192.168.1.5', ['id:foo#1'], None),
+        ('id:foo#1,192.168.1.5\t#note', ['id:foo#1'], 'note'),
+        ('id:"a,b #c",192.168.1.5 # say "hi" # twice', ['id:"a,b #c"'], 'say "hi" # twice'),
+    ])
+    def test_hash_and_quotes_as_read_by_dnsmasq(
+        self, value: str, extra: list, comment: str | None,
+    ) -> None:
+        """Only a "#" after whitespace and outside quotes starts a comment."""
+        host = parse_config([f'dhcp-host={value}\n'])['hosts'][0]
+        assert (host['addr'], host['extra']) == ('192.168.1.5', extra)
+        assert host.get('comment') == comment
+        assert extra[0] in host_to_line(host)
+
     def test_cleared_boxes_leave_no_empty_fields(self) -> None:
         """Clearing a text box does not write ", ," into the line."""
         line = host_to_line({'mac': [''], 'name': 'a', 'extra': ['', ' '], 'lease': '1h'})

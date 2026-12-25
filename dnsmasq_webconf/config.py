@@ -43,6 +43,13 @@ RE_LEASE_TIME = re.compile(r'[0-9]+[smhdw]?', re.IGNORECASE)
 # Directive handled in the config file
 DHCP_HOST_PREFIX = 'dhcp-host='
 
+# A quoted string (in which "," and "#" have no special meaning), or the "#" of a
+# trailing comment. As in dnsmasq, a "#" starts a comment only after whitespace
+RE_QUOTED_OR_COMMENT = re.compile(r'"(?:\\.|[^"\\])*"?|(?<=\s)#')
+
+# A comma-separated field, which may contain quoted strings
+RE_FIELD = re.compile(r'(?:"(?:\\.|[^"\\])*"?|[^",])+')
+
 
 def parse_hosts(lines: Iterable[str]) -> list[dict[str, Any]]:
     """Parse the hosts file format (``/etc/hosts``).
@@ -114,6 +121,14 @@ def parse_leases(lines: Iterable[str]) -> list[dict[str, Any]]:
     return leases
 
 
+def _split_comment(text: str) -> tuple[str, str | None]:
+    """Split off a trailing comment (``None`` if there is none)."""
+    for match in RE_QUOTED_OR_COMMENT.finditer(text):
+        if match.group() == '#':
+            return text[:match.start()], text[match.end():].strip()
+    return text, None
+
+
 def _parse_dhcp_host(remain: str) -> dict[str, Any]:
     """Parse the value part of ``dhcp-host=`` and build a host dict.
 
@@ -128,7 +143,7 @@ def _parse_dhcp_host(remain: str) -> dict[str, Any]:
     host: dict[str, Any] = {}
     mac_list: list[str] = []
     extra_list: list[str] = []
-    for field in remain.split(','):
+    for field in RE_FIELD.findall(remain):
         field = field.strip()
         if not field:
             continue
@@ -182,13 +197,8 @@ def parse_config(lines: Iterable[str]) -> dict[str, Any]:
             remain = remain[1:].strip()
         if not remain.startswith(DHCP_HOST_PREFIX):
             continue
-        remain = remain[len(DHCP_HOST_PREFIX):]
-        comment = None
-        if '#' in remain:
-            # Everything after "#" is a trailing comment (round-tripped as a UI note)
-            pos = remain.find('#')
-            comment = remain[pos + 1:].strip()
-            remain = remain[:pos]
+        # The trailing comment is round-tripped as a UI note
+        remain, comment = _split_comment(remain[len(DHCP_HOST_PREFIX):])
         host = _parse_dhcp_host(remain)
         if comment is not None:
             host['comment'] = comment
