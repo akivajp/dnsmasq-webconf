@@ -224,6 +224,16 @@ def create_app(settings: Settings) -> bottle.Bottle:
                 'or set up authentication with --auth.'
             ))
 
+    @app.hook('before_request')
+    def forbid_framing() -> None:
+        """Keep other sites from showing the pages in a frame.
+
+        They could lay an invisible one over their own page, so that a click
+        there deletes or saves entries here (clickjacking).
+        """
+        bottle.response.headers['X-Frame-Options'] = 'SAMEORIGIN'
+        bottle.response.headers['Content-Security-Policy'] = "frame-ancestors 'self'"
+
     def read_json_body() -> Any:
         """Parse the JSON request body (``None`` if it is not JSON)."""
         content_type = (bottle.request.content_type or '').split(';')[0].strip()

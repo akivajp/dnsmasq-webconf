@@ -85,6 +85,12 @@ class TestIndex:
         assert res.status_code == 200
         assert 'Dnsmasq WebConf' in res.text
 
+    @pytest.mark.parametrize('page', ['/', '/edit'])
+    def test_other_sites_cannot_frame_the_pages(self, files, page: str) -> None:
+        headers = make_app(files).get(page).headers
+        assert headers['X-Frame-Options'] == 'SAMEORIGIN'
+        assert headers['Content-Security-Policy'] == "frame-ancestors 'self'"
+
     def test_serves_bundled_assets_not_cdn(self, files) -> None:
         """No external CDN is referenced, so it works on an isolated LAN."""
         res = make_app(files).get('/')
