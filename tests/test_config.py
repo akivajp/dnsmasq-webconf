@@ -428,6 +428,10 @@ class TestNoDataLoss:
         ('aa:bb:cc:dd:ee:01,nas.lan,45', {'name': 'nas.lan', 'lease': '45', 'extra': []}),
         # Fields beyond the ones the table has a column for are kept as extra fields
         ('aa:bb:cc:dd:ee:01,a,b,1h,2h', {'name': 'a', 'lease': '1h', 'extra': ['b', '2h']}),
+        # Six colon-separated parts, but not a MAC address
+        ('id:01:02:03:04:05,aa:bb:cc:dd:ee:01,[2001:db8::1:2:3]',
+         {'mac': ['aa:bb:cc:dd:ee:01'],
+          'extra': ['id:01:02:03:04:05', '[2001:db8::1:2:3]']}),
         ('aa:bb:cc:dd:ee:01,,a', {'name': 'a', 'extra': []}),
     ])
     def test_fields_survive_a_round_trip(self, value: str, expected: dict) -> None:

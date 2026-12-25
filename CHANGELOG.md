@@ -12,6 +12,8 @@ This project adheres to [Semantic Versioning](https://semver.org/).
   comment only after whitespace and outside double quotes.
 - Entries written with spaces around the `=` (`dhcp-host = ...`), which dnsmasq accepts,
   were missing from the tables, so a reserved device was offered for reservation again.
+- IPv6 addresses and client IDs with six colon-separated parts (`[2001:db8::1:2:3]`,
+  `id:01:02:03:04:05`) were listed as MAC addresses and marked as invalid.
 
 ## [0.6.0] - 2026-12-23
 

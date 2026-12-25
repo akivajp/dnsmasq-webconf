@@ -150,8 +150,9 @@ def _parse_dhcp_host(remain: str) -> dict[str, Any]:
         field = field.strip()
         if not field:
             continue
-        if len(field.split(':')) == 6:
-            # Six colon-separated parts = MAC address
+        if len(field.split(':')) == 6 and not field.startswith(('[', 'id:')):
+            # Six colon-separated parts = MAC address, unless it is an IPv6 address
+            # ([2001:db8::1:2:3]) or a client ID (id:01:02:03:04:05)
             mac_list.append(field)
             continue
         if field == 'ignore':
