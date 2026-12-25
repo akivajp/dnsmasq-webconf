@@ -113,6 +113,11 @@ para ocultar esa tabla. Para mostrar el archivo del anfitrión, móntalo con
 El usuario indicado en `--user` (en el ejemplo, el tuyo) necesita permiso de escritura en
 el archivo de configuración. Si no lo tiene, al guardar aparece `Permission denied`.
 
+Al montar un solo archivo como en el ejemplo, no queda ninguna copia `.bak` en el anfitrión.
+Además, reinicia el contenedor si el archivo se ha reemplazado en el anfitrión, como hacen
+muchos editores y `sed -i` al guardar: hasta entonces, el contenedor sigue leyendo y
+escribiendo el archivo antiguo, y tus cambios no llegan al anfitrión.
+
 La imagen no incluye dnsmasq ni `systemctl`, por lo que `--test-command` y `--reload` no
 pueden actuar sobre el dnsmasq del anfitrión. Reinícialo en el anfitrión después de guardar.
 

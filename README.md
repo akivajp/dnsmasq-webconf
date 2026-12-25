@@ -110,6 +110,11 @@ Arguments after the image name replace the default `8080 --host 0.0.0.0`, so app
 The config file must be writable by the user given with `--user` (here, your own), or
 saving fails with `Permission denied`.
 
+With a single file mounted as above, no `.bak` file is left on the host. Also restart the
+container after the file has been replaced on the host, which many editors and `sed -i` do
+when saving: until then, the container keeps showing and writing the old file, and your
+changes do not reach the host.
+
 The image contains neither dnsmasq nor `systemctl`, so `--test-command` and `--reload`
 cannot reach a dnsmasq running on the host. Restart it on the host after saving.
 
