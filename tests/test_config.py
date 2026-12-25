@@ -442,6 +442,35 @@ class TestNoDataLoss:
         assert link.is_symlink()
         assert target.read_text(encoding='utf-8') == 'new\n'
 
+    @pytest.mark.skipif(
+        not set(os.getgroups()) - {os.getgid()}, reason='needs a second group')
+    @pytest.mark.parametrize('group_can_be_kept', [True, False])
+    def test_file_of_another_user_keeps_its_group(
+        self, tmp_path, monkeypatch, group_can_be_kept: bool,
+    ) -> None:
+        """Without root, the file must not become the current user's own."""
+        target = tmp_path / 'dnsmasq.conf'
+        target.write_text('old\n', encoding='utf-8')
+        group = (set(os.getgroups()) - {os.getgid()}).pop()
+        os.chown(target, -1, group)
+        inode = target.stat().st_ino
+        real_chown = os.chown
+
+        def chown(path, uid, gid):
+            # What a normal user gets for the file of someone else
+            if uid != -1 or not group_can_be_kept:
+                raise PermissionError(errno.EPERM, 'Operation not permitted')
+            real_chown(path, uid, gid)
+
+        monkeypatch.setattr(config_module.os, 'chown', chown)
+        write_lines_atomic(str(target), ['new\n'])
+        assert target.read_text(encoding='utf-8') == 'new\n'
+        assert target.stat().st_gid == group
+        # Written in place only where replacing the file would change it
+        assert (target.stat().st_ino == inode) is not group_can_be_kept
+        assert sorted(p.name for p in tmp_path.iterdir()) == [
+            'dnsmasq.conf', 'dnsmasq.conf.bak']
+
     def test_read_only_filesystem_directory(self, tmp_path, monkeypatch) -> None:
         """Saving works under systemd's ProtectSystem=full (EROFS for the directory)."""
         target = tmp_path / 'dnsmasq.conf'

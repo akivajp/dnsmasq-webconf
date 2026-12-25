@@ -34,6 +34,9 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 - With a config file in a directory that dnsmasq loads as a whole (`conf-dir`, such as
   `/etc/dnsmasq.d`), the `.bak` file is loaded as well, and dnsmasq does not start because
   of duplicate addresses. A warning at startup and the README now say how to avoid this.
+- Without root, saving a config file that belongs to another user or group made it the
+  property of the user running dnsmasq-webconf. Its owner and group are now kept if the
+  file itself is writable.
 - If one of the files could not be read (often the lease file, for lack of permission),
   the whole page failed with "Internal Server Error". The other tables are now shown,
   with the file and the reason.

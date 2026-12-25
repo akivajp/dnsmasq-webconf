@@ -394,10 +394,23 @@ def stage_temp(path: str, lines: list[str]) -> str:
         os.chmod(tmp_path, stat_module.S_IMODE(st.st_mode))
         try:
             os.chown(tmp_path, st.st_uid, st.st_gid)
-        except (PermissionError, OSError):
-            # chown fails when not root, so leave it owned by the current user
-            pass
+        except OSError:
+            # Only root can give a file away, but the group can be kept by any
+            # member of it. promote_staged deals with an owner that differs
+            try:
+                os.chown(tmp_path, -1, st.st_gid)
+            except OSError:
+                pass
     return tmp_path
+
+
+def _would_change_owner(tmp_path: str, path: str) -> bool:
+    """Whether replacing ``path`` by ``tmp_path`` changes its owner or group."""
+    try:
+        old, new = os.stat(path), os.stat(tmp_path)
+    except OSError:
+        return False
+    return (old.st_uid, old.st_gid) != (new.st_uid, new.st_gid)
 
 
 def promote_staged(path: str, tmp_path: str, backup: bool = True) -> None:
@@ -406,7 +419,8 @@ def promote_staged(path: str, tmp_path: str, backup: bool = True) -> None:
     Normally swaps it in atomically with ``os.replace``. When rename is not
     possible (e.g. a bind-mounted file or an unwritable parent directory),
     falls back to overwriting the existing file in place (the inode is kept).
-    This path is not atomic, but there is no other way to save.
+    This path is not atomic, but there is no other way to save. The same goes for
+    a file of another user, which would otherwise become the current user's.
 
     Args:
         path: Destination path.
@@ -425,6 +439,12 @@ def promote_staged(path: str, tmp_path: str, backup: bool = True) -> None:
             logger.warning('Could not create backup %s.bak: %s', path, exc)
     # Follow a symlink, so that the file it points to is replaced, not the link
     path = os.path.realpath(path)
+    if _would_change_owner(tmp_path, path) and os.access(path, os.W_OK):
+        # Others may rely on it to read or edit the file
+        logger.info('Overwriting %s in place to keep its owner and group', path)
+        _overwrite_in_place(tmp_path, path)
+        os.unlink(tmp_path)
+        return
     try:
         os.replace(tmp_path, path)
     except OSError as exc:
