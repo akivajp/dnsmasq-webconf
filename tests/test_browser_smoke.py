@@ -392,6 +392,20 @@ class TestBrowserInteraction:
         """)
         assert (tmp_path / 'config').read_text(encoding='utf-8') == CONFIG_BODY
 
+    @pytest.mark.parametrize('seen, saved', [(False, 1), (True, 2)])
+    def test_address_used_twice(self, drive, tmp_path, seen: bool, saved: int) -> None:
+        """It is saved if the user agreed to it, not if someone else just added it."""
+        drive("""
+            w.confirm = function () { return true; };
+            if (%s) { w.config.hosts = w.config.hosts.filter(function (h) {
+                return h.addr !== '192.168.1.11'; }); }
+            $('#dhcp-hosts td[data-key=addr] input').first().val('192.168.1.11').change();
+            $('.save-hosts').first().click();
+            await new Promise(function (resolve) { setTimeout(resolve, 300); });
+            return null;
+        """ % ('false' if seen else 'true'))
+        assert (tmp_path / 'config').read_text(encoding='utf-8').count('192.168.1.11') == saved
+
     def test_failed_reload_command_is_shown(self, drive) -> None:
         """If the reload command fails, the message survives the page reload."""
         assert 'boom' in drive("""

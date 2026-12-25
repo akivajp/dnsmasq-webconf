@@ -31,6 +31,7 @@ from .auth import (
 )
 from .config import (
     apply_changes,
+    apply_changes_without_duplicates,
     file_digest,
     parse_config,
     parse_hosts,
@@ -432,11 +433,24 @@ def create_app(settings: Settings) -> bottle.Bottle:
             if not isinstance(entries, list):
                 raise bottle.HTTPError(400, f'"{key}" must be a list')
             targets.extend(entries)
+        # Sent by the UI: the duplicate addresses the user was warned about and
+        # chose to save. Without it, duplicates are not checked
+        known_duplicates = data.get('known_duplicates')
+        if known_duplicates is not None and not (
+            isinstance(known_duplicates, list)
+            and all(isinstance(addr, str) for addr in known_duplicates)
+        ):
+            raise bottle.HTTPError(400, '"known_duplicates" must be a list of strings')
 
         # The responses keep json.dumps' ASCII escaping: values from the file may
         # hold bytes kept by surrogateescape, which cannot be encoded as UTF-8
         with save_lock:
-            lines, report = apply_changes(read_config()[1] or [], targets)
+            current_lines = read_config()[1] or []
+            if known_duplicates is None:
+                lines, report = apply_changes(current_lines, targets)
+            else:
+                lines, report = apply_changes_without_duplicates(
+                    current_lines, targets, known_duplicates)
             applied = sum(r['status'] in ('appended', 'updated') for r in report)
             # Don't touch the file if nothing changed
             if applied:

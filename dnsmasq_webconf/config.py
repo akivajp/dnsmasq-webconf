@@ -576,6 +576,78 @@ def _line_problem(lines: list[str], host: dict[str, Any]) -> dict[str, Any] | No
     return None
 
 
+def _active_addresses(lines: list[str]) -> dict[str, list[int]]:
+    """Map each reserved IP address to the numbers of the lines in effect."""
+    config = parse_config(lines)
+    line_nums: dict[str, list[int]] = {}
+    for host in config['hosts'] + config['ignored_hosts']:
+        if host['valid'] and host.get('addr'):
+            line_nums.setdefault(host['addr'], []).append(host['line_num'])
+    return line_nums
+
+
+def apply_changes_without_duplicates(
+    lines: list[str],
+    hosts: Iterable[dict[str, Any]],
+    known_duplicates: Iterable[str],
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """Apply changes, leaving out those that reserve an IP address twice.
+
+    dnsmasq does not start with such a config. The UI warns about duplicates it can
+    see, but not about an entry that someone else added after the page was loaded:
+    appended lines do not conflict with each other.
+
+    Args:
+        lines: All lines of the current config file.
+        hosts: Sequence of host dicts sent from the UI.
+        known_duplicates: Addresses the user chose to save although they are used
+            by more than one entry.
+
+    Returns:
+        The same as :func:`apply_changes`. Entries left out are a ``conflict``.
+    """
+    allowed = set(known_duplicates)
+    targets = [h for h in hosts if not isinstance(h, dict) or h.get('changed', False)]
+    refused: dict[int, dict[str, Any]] = {}
+    while True:
+        kept = [i for i in range(len(targets)) if i not in refused]
+        new_lines, report = apply_changes(lines, [targets[i] for i in kept])
+        addresses = {
+            num: (addr, [other for other in nums if other != num])
+            for addr, nums in _active_addresses(new_lines).items()
+            if len(nums) > 1 and addr not in allowed
+            for num in nums
+        }
+        found = {}
+        for i, item in zip(kept, report):
+            if item['status'] not in ('appended', 'updated'):
+                continue
+            if item['line_num'] in addresses:
+                addr, others = addresses[item['line_num']]
+                found[i] = {
+                    'status': 'conflict',
+                    'host': item['host'],
+                    'message': f'{addr} is also used by line {others[0]}',
+                }
+        if not found:
+            break
+        if any(targets[i].get('moved') for i in found):
+            # Entries that traded lines are written all or not at all
+            for i, item in zip(kept, report):
+                if targets[i].get('moved') and i not in found:
+                    found[i] = {
+                        'status': 'conflict',
+                        'host': item['host'],
+                        'message': (
+                            'not moved, because another moved entry could not be saved'
+                        ),
+                    }
+        # Leaving an entry out can bring its old address back, so check again
+        refused.update(found)
+    written = iter(report)
+    return new_lines, [refused.get(i) or next(written) for i in range(len(targets))]
+
+
 def apply_changes(
     lines: list[str],
     hosts: Iterable[dict[str, Any]],

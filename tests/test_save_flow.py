@@ -359,3 +359,78 @@ class TestDnsRebinding:
         """A URL is refused at startup instead of never matching."""
         with pytest.raises(SystemExit):
             main(['--allowed-host', 'https://dns.example.com'])
+
+
+class TestDuplicateAddresses:
+    """Check that an address someone else reserved meanwhile is not reserved twice."""
+
+    TAKEN = 'dhcp-host=aa:bb:cc:dd:ee:09, other, 192.168.1.77\n'
+
+    def save(self, files, **payload) -> dict:
+        return make_app(files).post_json('/api/save', payload).json
+
+    def test_added_by_two_people(self, files) -> None:
+        config = files['config']
+        config.write_text(CONFIG_BODY + self.TAKEN, encoding='utf-8')
+        other = {**NEW_HOST, 'name': 'fine', 'addr': '192.168.1.78'}
+        result = self.save(files, hosts=[NEW_HOST, other], known_duplicates=[])
+        assert [r['status'] for r in result['report']] == ['conflict', 'appended']
+        assert result['report'][0]['message'] == '192.168.1.77 is also used by line 4'
+        assert (result['status'], result['applied']) == ('OK', 1)
+        text = config.read_text(encoding='utf-8')
+        assert 'newbox' not in text and 'fine' in text
+
+    def test_saved_knowingly(self, files) -> None:
+        """"Save anyway" still works, and so do clients that do not ask for the check."""
+        files['config'].write_text(CONFIG_BODY + self.TAKEN, encoding='utf-8')
+        known = self.save(files, hosts=[NEW_HOST], known_duplicates=['192.168.1.77'])
+        unaware = self.save(files, hosts=[NEW_HOST])
+        assert (known['applied'], unaware['applied']) == (1, 1)
+
+    @pytest.mark.parametrize('line', [
+        '#' + TAKEN, 'dhcp-host=aa:bb:cc:dd:ee:09, other, 192.168.1.7\n'])
+    def test_no_duplicate(self, files, line: str) -> None:
+        files['config'].write_text(CONFIG_BODY + line, encoding='utf-8')
+        assert self.save(files, hosts=[NEW_HOST], known_duplicates=[])['applied'] == 1
+
+    def test_addresses_can_be_exchanged(self, files) -> None:
+        """Only the result counts, not the state between two changed entries."""
+        first = 'dhcp-host=aa:bb:cc:dd:ee:01, a, 192.168.1.1\n'
+        second = 'dhcp-host=aa:bb:cc:dd:ee:02, b, 192.168.1.2\n'
+        entries = [
+            {'changed': True, 'valid': True, 'line_num': 1, 'line': first,
+             'mac': ['aa:bb:cc:dd:ee:01'], 'name': 'a', 'addr': '192.168.1.2'},
+            {'changed': True, 'valid': True, 'line_num': 2, 'line': second,
+             'mac': ['aa:bb:cc:dd:ee:02'], 'name': 'b', 'addr': '192.168.1.1'},
+        ]
+        files['config'].write_text(first + second, encoding='utf-8')
+        assert self.save(files, hosts=entries, known_duplicates=[])['applied'] == 2
+
+        # Refusing the first keeps 192.168.1.1 in use, so the second has to wait too
+        taken = 'dhcp-host=aa:bb:cc:dd:ee:03, c, 192.168.1.2\n'
+        body = first + second.replace('1.2', '1.4') + taken
+        entries[1]['line'] = second.replace('1.2', '1.4')
+        files['config'].write_text(body, encoding='utf-8')
+        result = self.save(files, hosts=entries, known_duplicates=[])
+        assert [r['status'] for r in result['report']] == ['conflict', 'conflict']
+        assert files['config'].read_text(encoding='utf-8') == body
+
+    def test_moved_entries_stay_together(self, files) -> None:
+        first = 'dhcp-host=aa:bb:cc:dd:ee:01, a, 192.168.1.1\n'
+        second = 'dhcp-host=aa:bb:cc:dd:ee:02, b, 192.168.1.2\n'
+        body = first + second + self.TAKEN
+        files['config'].write_text(body, encoding='utf-8')
+        entries = [
+            {'changed': True, 'valid': True, 'moved': True, 'line_num': 2, 'line': second,
+             'mac': ['aa:bb:cc:dd:ee:01'], 'name': 'a', 'addr': '192.168.1.77'},
+            {'changed': True, 'valid': True, 'moved': True, 'line_num': 1, 'line': first,
+             'mac': ['aa:bb:cc:dd:ee:02'], 'name': 'b', 'addr': '192.168.1.2'},
+        ]
+        result = self.save(files, hosts=entries, known_duplicates=[])
+        assert [r['status'] for r in result['report']] == ['conflict', 'conflict']
+        assert files['config'].read_text(encoding='utf-8') == body
+
+    @pytest.mark.parametrize('value', ['192.168.1.1', [1], {}])
+    def test_malformed_list(self, files, value) -> None:
+        make_app(files).post_json(
+            '/api/save', {'hosts': [], 'known_duplicates': value}, status=400)

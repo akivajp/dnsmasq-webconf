@@ -545,7 +545,15 @@ $(function () {
         $.ajax({
             type: "POST",
             url: "/api/save",
-            data: JSON.stringify({hosts: hosts, ignored_hosts: ignored_hosts}),
+            data: JSON.stringify({
+                hosts: hosts,
+                ignored_hosts: ignored_hosts,
+                // Confirmed above. The server refuses other duplicates, which stem
+                // from entries added by someone else since this page was loaded
+                known_duplicates: problems.filter(function (p) {
+                    return p.key === 'addr';
+                }).map(function (p) { return p.host.addr; }),
+            }),
             contentType: "application/json;charset=UTF-8",
             success: function (result) {
                 var report = result.report || [];
