@@ -5,6 +5,8 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-27
+
 ### Security
 
 - Other sites can no longer show the pages in a frame, which could trick someone into
