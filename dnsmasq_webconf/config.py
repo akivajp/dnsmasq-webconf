@@ -34,6 +34,12 @@ _RENAME_FALLBACK_ERRNOS = frozenset({
     errno.EBUSY, errno.EXDEV, errno.EACCES, errno.EPERM, errno.EROFS,
 })
 
+# Appended to the name of the config file for the backup. dnsmasq skips files whose
+# names end in "~" when it loads a whole directory (conf-dir). It loaded the ".bak"
+# files used up to 0.6.0, and did not start because of the duplicate addresses
+BACKUP_SUFFIX = '~'
+OLD_BACKUP_SUFFIX = '.bak'
+
 # Strings considered valid host names. dnsmasq also accepts names that start
 # with a digit (3dprinter) and names with a domain part (nas.lan)
 RE_HOST_NAME = re.compile(r'[a-zA-Z0-9][-_a-zA-Z0-9]*(\.[-_a-zA-Z0-9]+)*')
@@ -425,18 +431,19 @@ def promote_staged(path: str, tmp_path: str, backup: bool = True) -> None:
     Args:
         path: Destination path.
         tmp_path: Path of the temp file returned by :func:`stage_temp`.
-        backup: If true, back up the existing file as ``<path>.bak``.
+        backup: If true, back up the existing file as ``<path>~``.
     """
     if backup and os.path.isfile(path):
         # Keep one generation of the previous content (copy2 keeps metadata)
         try:
-            shutil.copy2(path, path + '.bak')
+            shutil.copy2(path, path + BACKUP_SUFFIX)
         except OSError as exc:
             if exc.errno not in _RENAME_FALLBACK_ERRNOS:
                 raise
             # A backup cannot be created when the directory is not writable.
             # Saving itself is still possible, so just warn and continue.
-            logger.warning('Could not create backup %s.bak: %s', path, exc)
+            logger.warning(
+                'Could not create backup %s%s: %s', path, BACKUP_SUFFIX, exc)
     # Follow a symlink, so that the file it points to is replaced, not the link
     path = os.path.realpath(path)
     if _would_change_owner(tmp_path, path) and os.access(path, os.W_OK):
@@ -462,7 +469,7 @@ def _overwrite_in_place(src_path: str, dst_path: str) -> None:
     """Overwrite ``dst_path`` with the content of ``src_path`` (keeps inode/mode).
 
     If writing fails (e.g. the disk is full), the previous content is put back:
-    where this is used, there is often no ``.bak`` file to recover it from.
+    where this is used, there is often no backup to recover it from.
 
     Args:
         src_path: File holding the content to write.
@@ -505,7 +512,7 @@ def write_lines_atomic(path: str, lines: list[str], backup: bool = True) -> None
     Args:
         path: Destination path.
         lines: Lines to write (each line includes its newline).
-        backup: If true, back up the existing file as ``<path>.bak``.
+        backup: If true, back up the existing file as ``<path>~``.
     """
     tmp_path = stage_temp(path, lines)
     try:

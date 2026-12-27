@@ -5,6 +5,8 @@
 from __future__ import annotations
 
 import os
+import shutil
+import subprocess
 
 import pytest
 from webtest import TestApp
@@ -232,7 +234,7 @@ class TestSaveRobustness:
         res = app.post_json('/api/save', {'hosts': [
             {'changed': True, 'line_num': 3, 'line': 'something else', 'name': 'x'}]})
         assert res.json['status'] == 'PARTIAL'
-        assert not os.path.exists(str(files['config']) + '.bak')
+        assert not os.path.exists(str(files['config']) + '~')
 
     def test_report_carries_the_new_line(self, files) -> None:
         """The UI needs the written line to be able to save the entry again."""
@@ -344,16 +346,39 @@ class TestDnsRebinding:
         assert main(argv) == 0
         assert seen[0].allowed_hosts == expected
 
-    @pytest.mark.parametrize('argv, warned', [
-        (['--config', '/nonexistent/dnsmasq.d/hosts.conf'], True),
-        (['--config', '/nonexistent/dnsmasq.d/hosts.conf', '--no-backup'], False),
-        (['--config', '/nonexistent/dnsmasq.more.conf'], False),
+    @pytest.mark.parametrize('directory, old_backup, warned', [
+        ('dnsmasq.d', True, True),
+        ('dnsmasq.d', False, False),
+        ('etc', True, False),
     ])
-    def test_backup_in_a_conf_dir(self, monkeypatch, caplog, argv: list, warned: bool) -> None:
-        """dnsmasq would load the .bak file too, so this is pointed out at startup."""
+    def test_old_backup_in_a_conf_dir(
+        self, tmp_path, monkeypatch, caplog, directory: str, old_backup: bool, warned: bool,
+    ) -> None:
+        """dnsmasq loads a leftover .bak file, so it is pointed out, but never touched."""
         monkeypatch.setattr('bottle.run', lambda **kwargs: None)
-        assert main(argv) == 0
+        config = tmp_path / directory / 'hosts.conf'
+        config.parent.mkdir()
+        config.write_text(CONFIG_BODY, encoding='utf-8')
+        leftover = config.with_name('hosts.conf.bak')
+        if old_backup:
+            leftover.write_text('old\n', encoding='utf-8')
+        assert main(['--config', str(config)]) == 0
         assert ('conf-dir' in caplog.text) is warned
+        assert leftover.exists() is old_backup
+
+    @pytest.mark.skipif(shutil.which('dnsmasq') is None, reason='needs dnsmasq')
+    def test_dnsmasq_skips_the_backup_in_a_conf_dir(self, files, tmp_path) -> None:
+        """dnsmasq accepts a directory holding a config file and its backup."""
+        conf_dir = tmp_path / 'dnsmasq.d'
+        conf_dir.mkdir()
+        files['config'] = files['config'].rename(conf_dir / 'hosts.conf')
+        make_app(files).post_json('/api/save', {'hosts': [NEW_HOST], 'ignored_hosts': []})
+        assert len(list(conf_dir.iterdir())) == 2
+        result = subprocess.run(
+            ['dnsmasq', '--test', '--conf-file=/dev/null', f'--conf-dir={conf_dir}'],
+            capture_output=True, text=True, check=False,
+        )
+        assert result.returncode == 0, result.stderr
 
     def test_url_as_allowed_host_is_an_error(self) -> None:
         """A URL is refused at startup instead of never matching."""

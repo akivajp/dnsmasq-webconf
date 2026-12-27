@@ -248,7 +248,7 @@ class TestFileIO:
         target = tmp_path / 'dnsmasq.conf'
         target.write_text('old\n', encoding='utf-8')
         write_lines_atomic(str(target), ['new\n'], backup=True)
-        assert (tmp_path / 'dnsmasq.conf.bak').read_text(encoding='utf-8') == 'old\n'
+        assert (tmp_path / 'dnsmasq.conf~').read_text(encoding='utf-8') == 'old\n'
 
     def test_read_tolerates_invalid_utf8(self, tmp_path) -> None:
         """Reading continues even if invalid bytes are mixed in."""
@@ -305,10 +305,10 @@ class TestFileIO:
         assert target.read_text(encoding='utf-8') == 'new\n'
         # Overwritten rather than replaced, so the inode does not change
         assert os.stat(target).st_ino == inode
-        assert (tmp_path / 'dnsmasq.conf.bak').read_text(encoding='utf-8') == 'old\n'
+        assert (tmp_path / 'dnsmasq.conf~').read_text(encoding='utf-8') == 'old\n'
         # No temp file must be left behind
         assert sorted(p.name for p in tmp_path.iterdir()) == [
-            'dnsmasq.conf', 'dnsmasq.conf.bak',
+            'dnsmasq.conf', 'dnsmasq.conf~',
         ]
 
     def test_failed_overwrite_restores_the_content(self, tmp_path) -> None:
@@ -360,7 +360,7 @@ class TestFileIO:
         """Saving works when the file is writable but its directory is not.
 
         This matches bind-mounting a single file in Docker and running with ``--user``
-        (as in the README). Neither a temp file nor .bak can be created, yet the save
+        (as in the README). Neither a temp file nor a backup can be created, yet the save
         must succeed.
         """
         directory = tmp_path / 'etc'
@@ -384,7 +384,7 @@ class TestFileIO:
         raw = b'dhcp-host=aa:bb:cc:dd:ee:02, \xff\xfe, 1.2.3.5\n'
         target.write_bytes(raw)
         write_lines_atomic(str(target), ['new\n'], backup=True)
-        assert (tmp_path / 'dnsmasq.conf.bak').read_bytes() == raw
+        assert (tmp_path / 'dnsmasq.conf~').read_bytes() == raw
 
 
 class TestNoDataLoss:
@@ -469,7 +469,7 @@ class TestNoDataLoss:
         # Written in place only where replacing the file would change it
         assert (target.stat().st_ino == inode) is not group_can_be_kept
         assert sorted(p.name for p in tmp_path.iterdir()) == [
-            'dnsmasq.conf', 'dnsmasq.conf.bak']
+            'dnsmasq.conf', 'dnsmasq.conf~']
 
     def test_read_only_filesystem_directory(self, tmp_path, monkeypatch) -> None:
         """Saving works under systemd's ProtectSystem=full (EROFS for the directory)."""

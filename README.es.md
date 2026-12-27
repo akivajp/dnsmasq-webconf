@@ -113,7 +113,7 @@ para ocultar esa tabla. Para mostrar el archivo del anfitrión, móntalo con
 El usuario indicado en `--user` (en el ejemplo, el tuyo) necesita permiso de escritura en
 el archivo de configuración. Si no lo tiene, al guardar aparece `Permission denied`.
 
-Al montar un solo archivo como en el ejemplo, no queda ninguna copia `.bak` en el anfitrión.
+Al montar un solo archivo como en el ejemplo, no queda ninguna copia de seguridad en el anfitrión.
 Además, reinicia el contenedor si el archivo se ha reemplazado en el anfitrión, como hacen
 muchos editores y `sed -i` al guardar: hasta entonces, el contenedor sigue leyendo y
 escribiendo el archivo antiguo, y tus cambios no llegan al anfitrión.
@@ -200,8 +200,10 @@ dnsmasq-webconf --config /etc/dnsmasq.more.conf
 ```
 
 Si usas un directorio (`conf-dir=/etc/dnsmasq.d`, lo predeterminado en algunas
-distribuciones), dnsmasq también carga la copia `.bak` y no arranca porque las direcciones
-están duplicadas. Limítalo con `conf-dir=/etc/dnsmasq.d,*.conf` o usa `--no-backup`.
+distribuciones), la copia de seguridad junto al archivo de configuración no causa problemas:
+dnsmasq omite los archivos cuyo nombre termina en `~`. Hasta la versión 0.6.0, la copia se
+llamaba `<config>.bak`; dnsmasq también la carga y no arranca porque las direcciones están
+duplicadas. Si queda alguna, bórrala o muévela a otro sitio.
 
 Aun así, un error en ese archivo impide que dnsmasq arranque y te deja sin DNS. Usa
 `--test-command` para detectar esos errores antes de guardar.
@@ -228,7 +230,7 @@ ExecStart=/usr/local/bin/dnsmasq-webconf 8080 \
     --test-command 'dnsmasq --test -C "{path}"' \
     --reload "systemctl restart dnsmasq"
 # Protección opcional: /usr, /boot y /etc en solo lectura, salvo el archivo de configuración.
-# En ese caso no se puede crear la copia .bak; en su lugar se registra un aviso.
+# En ese caso no se puede crear la copia de seguridad; en su lugar se registra un aviso.
 NoNewPrivileges=true
 ProtectSystem=full
 ReadWritePaths=/etc/dnsmasq.more.conf
@@ -299,7 +301,7 @@ en lugar de una incidencia pública.
    sin decir nada.
 4. El resultado se escribe en un archivo temporal del mismo directorio y se coloca en su sitio
    con `os.replace()`, de modo que una escritura interrumpida no puede dañar tu configuración.
-   El contenido anterior se conserva en `<config>.bak` (desactívalo con `--no-backup`).
+   El contenido anterior se conserva en `<config>~` (desactívalo con `--no-backup`).
 
 Las entradas eliminadas no se borran: quedan como `##dhcp-host=...`, así que siempre puedes
 recuperarlas a mano.
@@ -307,7 +309,7 @@ recuperarlas a mano.
 El editor de texto (*Edit as Text*), en cambio, guarda el archivo completo. Recuerda el hash
 SHA-256 que tenía el archivo al abrirlo y, si ha cambiado desde entonces, no escribe nada hasta
 que elijas *Overwrite Anyway*. Al guardar se aplican igualmente `--test-command`, la copia
-`.bak` y `--reload-command`. Si todas las líneas del archivo terminan en CRLF (Windows), se
+de seguridad y `--reload-command`. Si todas las líneas del archivo terminan en CRLF (Windows), se
 conservan así; si mezcla CRLF y LF, se guarda con LF.
 
 ## Alcance y limitaciones

@@ -357,7 +357,7 @@ class TestSave:
             }],
             'ignored_hosts': [],
         })
-        backup = files['config'].with_suffix('.conf.bak')
+        backup = files['config'].with_suffix('.conf~')
         assert backup.read_text(encoding='utf-8') == CONFIG_BODY
 
 
@@ -398,7 +398,7 @@ class TestTextEditor:
         assert files['config'].read_text(encoding='utf-8') == new_text
         # The returned digest lets the editor save again without reloading
         assert res.json['digest'] == self.load_digest(app)
-        backup = files['config'].with_suffix('.conf.bak')
+        backup = files['config'].with_suffix('.conf~')
         assert backup.read_text(encoding='utf-8') == CONFIG_BODY
 
     def test_external_change_is_a_conflict(self, files) -> None:
@@ -427,7 +427,7 @@ class TestTextEditor:
         res = app.post_json('/api/save-text', {'text': CONFIG_BODY, 'digest': digest})
         assert res.json['changed'] is False
         assert not marker.exists()
-        assert not files['config'].with_suffix('.conf.bak').exists()
+        assert not files['config'].with_suffix('.conf~').exists()
 
     def test_reload_runs_after_save(self, files, tmp_path) -> None:
         marker = tmp_path / 'reloaded'
